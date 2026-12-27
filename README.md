@@ -83,6 +83,8 @@ Persistent user data directory (`DATASETSTUDIO_DATA_DIR`, default `%LOCALAPPDATA
     └── versions\    # Gzipped JSONL dataset snapshots
 ```
 
+Connection string priority: 1) encrypted `{DataRoot}/config.json` saved from `/Setup/Database`, 2) `ConnectionStrings:DefaultConnection` (env / `user-secrets` / CLI). Delete `config.json` to fall back to env/`user-secrets`.
+
 See [docs/database-setup.md](docs/database-setup.md) for detailed PostgreSQL and migration instructions.
 
 ---

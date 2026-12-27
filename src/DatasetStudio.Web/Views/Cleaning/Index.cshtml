@@ -219,7 +219,7 @@ else
             </span>
             <span class="ds-badge ds-badge-slate">
                 <i class="bi bi-layout-three-columns"></i>
-                <span>@Model.Columns.Count</span>
+                <span>@Model.Columns.Count @L["cleaning.pipeline.column"].Value.ToLower(CultureInfo.CurrentCulture)</span>
             </span>
             <a href="/Datasets?projectId=@Model.SelectedProjectId" class="ds-btn-soft btn-sm py-1 px-2 text-decoration-none">
                 <i class="bi bi-table"></i>

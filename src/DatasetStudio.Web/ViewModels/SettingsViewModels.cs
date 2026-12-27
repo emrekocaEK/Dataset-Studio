@@ -7,7 +7,7 @@ namespace DatasetStudio.Web.ViewModels;
 public sealed class SettingsIndexViewModel
 {
     public IReadOnlyList<ProviderCredentialStatus> Providers { get; set; } = [];
-    public ResearchDefaultsDto Defaults { get; set; } = new(200, 1, 3, 500, true, true, true, "gemini-2.5-flash");
+    public ResearchDefaultsDto Defaults { get; set; } = new(200, 1, 3, 500, true, true, true, "gemini-3.5-flash-lite");
     public string Theme { get; set; } = "light";
     public bool IsAdmin { get; set; }
     public ConnectionSummaryViewModel Connection { get; set; } = new();

@@ -104,14 +104,14 @@ else
 
                 @if (Model.IsAdmin)
                 {
-                    <div class="col-12 col-md-2">
+                    <div class="col-12 col-sm-6 col-md-3">
                         <label for="auditUserId" class="form-label">@L["history.filter.userId"]</label>
                         <input type="text" class="form-control form-control-sm" id="auditUserId" name="userId"
                                value="@Model.Filter.UserId" placeholder="@L["history.filter.userPlaceholder"]" />
                     </div>
                 }
 
-                <div class="col-6 col-md-2">
+                <div class="col-6 col-md-3">
                     <label for="auditProjectId" class="form-label">@L["history.filter.project"]</label>
                     <select class="form-select form-select-sm" id="auditProjectId" name="projectId">
                         <option value="">@L["history.filter.allProjects"]</option>
@@ -122,7 +122,7 @@ else
                     </select>
                 </div>
 
-                <div class="col-6 col-md-2">
+                <div class="col-6 col-md-3">
                     <label for="auditAction" class="form-label">@L["history.filter.action"]</label>
                     <input type="text" list="knownAuditActions" class="form-control form-control-sm" id="auditAction"
                            name="actionFilter" value="@Model.Filter.ActionFilter" placeholder="@L["history.filter.actionPlaceholder"]" />
@@ -134,7 +134,7 @@ else
                     </datalist>
                 </div>
 
-                <div class="col-6 col-md-2">
+                <div class="col-6 col-md-3">
                     <label for="auditEntityType" class="form-label">@L["history.filter.entityType"]</label>
                     <select class="form-select form-select-sm" id="auditEntityType" name="entityType">
                         <option value="">@L["history.filter.allEntities"]</option>
@@ -145,19 +145,19 @@ else
                     </select>
                 </div>
 
-                <div class="col-6 col-md-1">
+                <div class="col-6 col-md-3">
                     <label for="auditFrom" class="form-label">@L["history.filter.from"]</label>
                     <input type="date" class="form-control form-control-sm" id="auditFrom" name="from"
                            value="@Model.Filter.From?.ToString("yyyy-MM-dd")" />
                 </div>
 
-                <div class="col-6 col-md-1">
+                <div class="col-6 col-md-3">
                     <label for="auditTo" class="form-label">@L["history.filter.to"]</label>
                     <input type="date" class="form-control form-control-sm" id="auditTo" name="to"
                            value="@Model.Filter.To?.ToString("yyyy-MM-dd")" />
                 </div>
 
-                <div class="col-12 col-md-2 d-flex gap-2">
+                <div class="col-12 col-md-3 d-flex gap-2">
                     <button type="submit" class="ds-btn-gradient btn-sm flex-grow-1 py-2">
                         <i class="bi bi-funnel"></i>
                         <span>@L["history.filter.apply"]</span>

@@ -75,7 +75,7 @@ public sealed class ImportService : IImportService
             Name = $"Import ({files.Count} file{(files.Count == 1 ? "" : "s")})",
             Topic = project.Topic,
             Kind = JobKind.Import,
-            Status = ResearchJobStatus.Queued,
+            Status = ResearchJobStatus.Paused, // Held until all upload sources & fetches are persisted
             RequestedAction = RequestedAction.None,
             CreatedById = userId,
             IsSeeded = true,
@@ -159,6 +159,10 @@ public sealed class ImportService : IImportService
 
         project.UpdatedAt = now;
         _projects.Update(project);
+        await _uow.SaveChangesAsync(ct);
+
+        job.Status = ResearchJobStatus.Queued;
+        _jobs.Update(job);
         await _uow.SaveChangesAsync(ct);
 
         await _audit.LogAsync("import.created", "ResearchJob", job.Id.ToString(), project.Id, new

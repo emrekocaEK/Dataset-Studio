@@ -793,8 +793,8 @@
       return btn;
     };
 
-    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-double-left"></i>', 1, state.page <= 1, false, 'First'));
-    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-left"></i>', state.page - 1, state.page <= 1, false, 'Prev'));
+    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-double-left"></i>', 1, state.page <= 1, false, '«'));
+    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-left"></i>', state.page - 1, state.page <= 1, false, '‹'));
 
     const windowSize = 5;
     let pStart = Math.max(1, state.page - 2);
@@ -805,8 +805,8 @@
       paginationEl.appendChild(makeBtn(String(p), p, false, p === state.page));
     }
 
-    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-right"></i>', state.page + 1, state.page >= totalPages, false, 'Next'));
-    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-double-right"></i>', totalPages, state.page >= totalPages, false, 'Last'));
+    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-right"></i>', state.page + 1, state.page >= totalPages, false, '›'));
+    paginationEl.appendChild(makeBtn('<i class="bi bi-chevron-double-right"></i>', totalPages, state.page >= totalPages, false, '»'));
   };
 
   const loadRecords = async () => {

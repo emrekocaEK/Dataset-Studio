@@ -26,9 +26,11 @@ CREATE DATABASE "DatasetStudio"
 
 Dataset Studio resolves the connection string in this order:
 
-1. `ConnectionStrings:DefaultConnection` (environment variable `ConnectionStrings__DefaultConnection`, `dotnet user-secrets`, or command line)
-2. Encrypted `{DataRoot}/config.json` saved by the `/Setup/Database` screen
+1. Encrypted `{DataRoot}/config.json` saved by the `/Setup/Database` screen
+2. `ConnectionStrings:DefaultConnection` (environment variable `ConnectionStrings__DefaultConnection`, `dotnet user-secrets`, or command line)
 
+> **Tip:** Delete `{DataRoot}/config.json` if you want the app to fall back to your environment variable or `user-secrets` connection string.
+>
 > **Important:** Never commit real passwords or API keys into `appsettings.json`.
 
 ### Using Visual Studio User Secrets (recommended for development)

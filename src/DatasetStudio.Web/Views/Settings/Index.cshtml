@@ -7,7 +7,7 @@
     var returnUrl = Context.Request.Path + Context.Request.QueryString;
 
     var statusMap = Model.Providers.ToDictionary(p => p.Provider);
-    var presetModels = new[] { "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash" };
+    var presetModels = new[] { "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash" };
     var isCustomModel = !presetModels.Contains(Model.Defaults.GeminiModel, StringComparer.OrdinalIgnoreCase);
 
     var providerCards = new[]
@@ -207,7 +207,7 @@
                 </div>
                 <div class="col-md-6 @(isCustomModel ? "" : "d-none")" id="defCustomModelWrap">
                     <label for="defCustomModelInput" class="form-label">@L["settings.defaults.customModel"]</label>
-                    <input type="text" class="form-control" id="defCustomModelInput" value="@(isCustomModel ? Model.Defaults.GeminiModel : "")" placeholder="gemini-2.5-flash" />
+                    <input type="text" class="form-control" id="defCustomModelInput" value="@(isCustomModel ? Model.Defaults.GeminiModel : "")" placeholder="gemini-3.5-flash-lite" />
                 </div>
 
                 <div class="col-6 col-md-3">

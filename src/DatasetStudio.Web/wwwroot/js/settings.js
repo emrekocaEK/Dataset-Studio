@@ -235,7 +235,7 @@
     e.preventDefault();
     const btn = document.getElementById('btnSaveDefaults');
     const selectedModel = modelSelect.value === '__custom__'
-      ? (customInput.value.trim() || 'gemini-2.5-flash')
+      ? (customInput.value.trim() || 'gemini-3.5-flash-lite')
       : modelSelect.value;
 
     setBusy(btn, true);

@@ -67,7 +67,7 @@ else
                     <input type="text" id="ds-discovery-topic" class="form-control" value="@Model.InitialTopic"
                            placeholder="@L["discovery.search.topicPlaceholder"]" required />
                 </div>
-                <div class="col-12 col-sm-7 col-md-3">
+                <div class="col-12 col-sm-6 col-md-3">
                     <label class="form-label" for="ds-discovery-project-context">@L["discovery.search.projectContext"]</label>
                     <select id="ds-discovery-project-context" class="form-select">
                         <option value="">@L["discovery.search.projectContextNone"]</option>
@@ -77,12 +77,12 @@ else
                         }
                     </select>
                 </div>
-                <div class="col-5 col-sm-3 col-md-1">
+                <div class="col-4 col-sm-2 col-md-3">
                     <label class="form-label" for="ds-discovery-max">@L["discovery.search.maxResults"]</label>
                     <input type="number" id="ds-discovery-max" class="form-control" value="15" min="1" max="50" />
                 </div>
-                <div class="col-7 col-sm-2 col-md-2">
-                    <button type="submit" id="ds-discovery-search-btn" class="ds-btn-gradient w-100">
+                <div class="col-12 d-flex justify-content-end">
+                    <button type="submit" id="ds-discovery-search-btn" class="ds-btn-gradient px-4 text-nowrap">
                         <i class="bi bi-search"></i>
                         <span>@L["discovery.search.submit"]</span>
                     </button>

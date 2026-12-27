@@ -156,7 +156,7 @@ else
             <h1 class="ds-page-title">@L["quality.report.title"] @(string.IsNullOrWhiteSpace(Model.ProjectName) ? "" : $"— {Model.ProjectName}")</h1>
             <p class="ds-page-subtitle">
                 @string.Format(CultureInfo.CurrentCulture, L["quality.report.recordsSummary"].Value, report.RecordCount)
-                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, report.DuplicateCount, report.DuplicatePercent.ToString("0.1", CultureInfo.CurrentCulture))
+                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, report.DuplicateCount, report.DuplicatePercent.ToString("0.0", CultureInfo.CurrentCulture))
                 · @report.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
             </p>
         </div>
@@ -175,7 +175,7 @@ else
     <!-- Score Gauge + 4 Component KPI Tiles -->
     <div class="row g-3 mb-4 align-items-stretch">
         <div class="col-12 col-xl-4">
-            <div class="ds-card h-100 d-flex align-items-center gap-4">
+            <div class="ds-card h-100 d-flex flex-wrap align-items-center justify-content-center justify-content-sm-start gap-3">
                 <div class="ds-gauge-wrap" data-quality-gauge data-score="@score.ToString("0.0", CultureInfo.InvariantCulture)" data-circumference="@circumference.ToString("0.00", CultureInfo.InvariantCulture)">
                     <svg class="ds-gauge-svg" viewBox="0 0 176 176" aria-label="@L["quality.report.overallScore"]">
                         <circle class="ds-gauge-track" cx="88" cy="88" r="72"></circle>
@@ -190,7 +190,7 @@ else
                         <span class="small text-muted fw-semibold">/ 100</span>
                     </div>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <div class="small text-muted fw-semibold text-uppercase mb-1" style="letter-spacing:0.05em;">@L["quality.report.overallScore"]</div>
                     <div class="mb-2">
                         <span class="ds-badge @badgeCls fs-6 px-3 py-1">@ratingText</span>
@@ -203,16 +203,16 @@ else
         </div>
         <div class="col-12 col-xl-8">
             <div class="row g-3 h-100">
-                <div class="col-6 col-md-3">
+                <div class="col-6 col-xxl-3">
                     @await Html.PartialAsync("_StatCard", (L["quality.report.completeness"].Value, $"{report.CompletenessScore:0.0}%", "bi-check2-square", "blue", (string?)L["quality.report.completenessWeight"].Value))
                 </div>
-                <div class="col-6 col-md-3">
+                <div class="col-6 col-xxl-3">
                     @await Html.PartialAsync("_StatCard", (L["quality.report.validity"].Value, $"{report.ValidityScore:0.0}%", "bi-patch-check", "cyan", (string?)L["quality.report.validityWeight"].Value))
                 </div>
-                <div class="col-6 col-md-3">
+                <div class="col-6 col-xxl-3">
                     @await Html.PartialAsync("_StatCard", (L["quality.report.uniqueness"].Value, $"{report.UniquenessScore:0.0}%", "bi-fingerprint", "purple", (string?)L["quality.report.uniquenessWeight"].Value))
                 </div>
-                <div class="col-6 col-md-3">
+                <div class="col-6 col-xxl-3">
                     @await Html.PartialAsync("_StatCard", (L["quality.report.outlierFree"].Value, $"{report.OutlierPenalty:0.0}%", "bi-bullseye", "emerald", (string?)L["quality.report.outlierFreeWeight"].Value))
                 </div>
             </div>
@@ -266,7 +266,7 @@ else
                             <td><span class="ds-badge ds-badge-blue">@col.DataType</span></td>
                             <td class="small">
                                 <span class="fw-semibold @(col.MissingCount > 0 ? "text-danger" : "text-success")">@col.MissingCount</span>
-                                <span class="text-muted">(@col.MissingPercent.ToString("0.1", CultureInfo.CurrentCulture)%)</span>
+                                <span class="text-muted">(@col.MissingPercent.ToString("0.0", CultureInfo.CurrentCulture)%)</span>
                             </td>
                             <td>
                                 <div class="d-flex align-items-center gap-2">

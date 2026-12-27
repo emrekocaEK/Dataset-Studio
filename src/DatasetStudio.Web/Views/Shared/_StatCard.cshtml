@@ -11,8 +11,8 @@
 }
 <div class="ds-kpi-card">
     <div class="d-flex align-items-start justify-content-between gap-2">
-        <div>
-            <div class="ds-kpi-label">@Model.Label</div>
+        <div class="min-w-0 flex-grow-1">
+            <div class="ds-kpi-label text-truncate">@Model.Label</div>
             <div class="ds-kpi-value">@Model.Value</div>
             @if (!string.IsNullOrWhiteSpace(Model.Hint))
             {

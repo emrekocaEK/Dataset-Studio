@@ -73,7 +73,7 @@ else
                             </div>
                             <div class="small text-muted">
                                 @string.Format(CultureInfo.CurrentCulture, L["quality.report.recordsSummary"].Value, latest.RecordCount)
-                                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, latest.DuplicateCount, latest.DuplicatePercent.ToString("0.1", CultureInfo.CurrentCulture))
+                                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, latest.DuplicateCount, latest.DuplicatePercent.ToString("0.0", CultureInfo.CurrentCulture))
                                 · @latest.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
                             </div>
                         </div>

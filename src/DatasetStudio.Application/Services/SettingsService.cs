@@ -125,7 +125,7 @@ public sealed class SettingsService : ISettingsService
             ParseBool(Get(KeyDefaultRespectRobotsTxt), true),
             ParseBool(Get(KeyDefaultUseAiExtraction), true),
             ParseBool(global.TryGetValue(KeyResumeInterruptedJobs, out var r) ? r : null, true),
-            Get(KeyGeminiModel) ?? "gemini-2.5-flash");
+            Get(KeyGeminiModel) ?? "gemini-3.5-flash-lite");
 
         return Result<ResearchDefaultsDto>.Success(dto);
     }
@@ -143,7 +143,7 @@ public sealed class SettingsService : ISettingsService
         await _settings.SetAsync(KeyDefaultRequestDelayMs, Math.Clamp(defaults.DefaultRequestDelayMs, 0, 60000).ToString(), userId, ct);
         await _settings.SetAsync(KeyDefaultRespectRobotsTxt, defaults.DefaultRespectRobotsTxt.ToString().ToLowerInvariant(), userId, ct);
         await _settings.SetAsync(KeyDefaultUseAiExtraction, defaults.DefaultUseAiExtraction.ToString().ToLowerInvariant(), userId, ct);
-        await _settings.SetAsync(KeyGeminiModel, string.IsNullOrWhiteSpace(defaults.GeminiModel) ? "gemini-2.5-flash" : defaults.GeminiModel.Trim(), userId, ct);
+        await _settings.SetAsync(KeyGeminiModel, string.IsNullOrWhiteSpace(defaults.GeminiModel) ? "gemini-3.5-flash-lite" : defaults.GeminiModel.Trim(), userId, ct);
 
         if (_currentUser.IsAdmin)
         {

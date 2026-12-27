@@ -15,7 +15,7 @@ namespace DatasetStudio.Infrastructure.Ai;
 public sealed class GeminiProvider : IAiExtractionProvider
 {
     public const string HttpClientName = "DatasetStudio.Gemini";
-    public const string DefaultModel = "gemini-2.5-flash";
+    public const string DefaultModel = "gemini-3.5-flash-lite";
     public const string ModelSettingKey = "Research:GeminiModel";
     private const int MaxContentLength = 30_000;
     private const string BaseUrl = "https://generativelanguage.googleapis.com/v1beta/models";

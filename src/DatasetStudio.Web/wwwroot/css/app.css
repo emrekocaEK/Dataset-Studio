@@ -119,6 +119,17 @@ a:hover {
   border-color: var(--ds-border-strong);
   color: var(--ds-text);
 }
+[data-theme="dark"] .form-select {
+  background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%2394a3b8' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3e%3c/svg%3e");
+}
+[data-theme="dark"] .form-check-input {
+  background-color: #0f172a;
+  border-color: rgba(148, 163, 184, 0.38);
+}
+[data-theme="dark"] .form-check-input:checked {
+  background-color: var(--ds-blue);
+  border-color: var(--ds-blue);
+}
 [data-theme="dark"] .form-control::placeholder {
   color: #64748b;
 }
@@ -166,12 +177,43 @@ a:hover {
 }
 
 /* Form controls refinement */
-.form-control, .form-select {
+.form-control {
   border-radius: var(--ds-radius-sm);
   border-color: var(--ds-border-strong);
   padding: 0.6rem 0.9rem;
   font-size: 0.9rem;
   transition: border-color var(--ds-transition), box-shadow var(--ds-transition), background-color var(--ds-transition);
+}
+.form-select {
+  border-radius: var(--ds-radius-sm);
+  border-color: var(--ds-border-strong);
+  padding: 0.6rem 2.25rem 0.6rem 0.9rem;
+  font-size: 0.9rem;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 14px 10px;
+  transition: border-color var(--ds-transition), box-shadow var(--ds-transition), background-color var(--ds-transition);
+}
+.form-select::picker-icon {
+  display: none !important;
+}
+.form-select-sm {
+  padding: 0.35rem 2rem 0.35rem 0.65rem;
+  font-size: 0.82rem;
+}
+.btn-check:checked + .btn-outline-primary {
+  background: var(--ds-gradient-soft) !important;
+  border-color: var(--ds-blue) !important;
+  color: var(--ds-text) !important;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+}
+.btn-check:checked + .btn-outline-primary .text-muted {
+  color: var(--ds-text-secondary) !important;
+}
+.btn-check:checked + .btn-outline-primary .text-primary {
+  color: var(--ds-blue) !important;
 }
 .form-control:focus, .form-select:focus {
   border-color: var(--ds-blue);
@@ -543,6 +585,7 @@ a:hover {
 .ds-kpi-icon {
   width: 44px;
   height: 44px;
+  flex-shrink: 0;
   border-radius: 14px;
   display: inline-flex;
   align-items: center;
@@ -1073,6 +1116,11 @@ a:hover {
   background: var(--ds-surface);
   color: var(--ds-text);
   box-shadow: var(--ds-shadow-xs);
+}
+[data-theme="dark"] .ds-segmented button.active {
+  background: rgba(59, 130, 246, 0.22);
+  color: #f8fafc;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.45);
 }
 
 /* Responsive */
