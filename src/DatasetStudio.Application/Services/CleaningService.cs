@@ -139,14 +139,27 @@ public sealed class CleaningService : ICleaningService
                 continue;
 
             var modified = outcome.ModifiedIds.Contains(kept.Id);
-            var isDup = outcome.DuplicateOf.TryGetValue(kept.Id, out var dupOf);
-
-            if (modified || isDup != entity.IsDuplicate || (isDup ? dupOf : null) != entity.DuplicateOfId)
+            if (modified || entity.IsDuplicate || entity.DuplicateOfId is not null)
             {
                 entity.DataJson = RecordData.Serialize(kept.Values);
                 entity.ContentHash = RecordData.ComputeContentHash(kept.Values);
-                entity.IsDuplicate = isDup;
-                entity.DuplicateOfId = isDup ? dupOf : null;
+                entity.IsDuplicate = false;
+                entity.DuplicateOfId = null;
+                entity.UpdatedAt = now;
+                entity.UpdatedById = userId;
+                _records.Update(entity);
+            }
+        }
+
+        foreach (var (dupId, firstId) in outcome.DuplicateOf)
+        {
+            if (!existingById.TryGetValue(dupId, out var entity))
+                continue;
+
+            if (!entity.IsDuplicate || entity.DuplicateOfId != firstId)
+            {
+                entity.IsDuplicate = true;
+                entity.DuplicateOfId = firstId;
                 entity.UpdatedAt = now;
                 entity.UpdatedById = userId;
                 _records.Update(entity);

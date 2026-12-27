@@ -42,12 +42,12 @@ public sealed class ConnectionStringProvider : IConnectionStringProvider
     {
         get
         {
-            if (!string.IsNullOrWhiteSpace(_configConnection))
-                return _configConnection;
             lock (_lock)
             {
-                return _savedConnection;
+                if (!string.IsNullOrWhiteSpace(_savedConnection))
+                    return _savedConnection;
             }
+            return _configConnection;
         }
     }
 
@@ -55,12 +55,12 @@ public sealed class ConnectionStringProvider : IConnectionStringProvider
     {
         get
         {
-            if (!string.IsNullOrWhiteSpace(_configConnection))
-                return "Configuration";
             lock (_lock)
             {
-                return !string.IsNullOrWhiteSpace(_savedConnection) ? "ConfigFile" : "None";
+                if (!string.IsNullOrWhiteSpace(_savedConnection))
+                    return "ConfigFile";
             }
+            return !string.IsNullOrWhiteSpace(_configConnection) ? "Configuration" : "None";
         }
     }
 

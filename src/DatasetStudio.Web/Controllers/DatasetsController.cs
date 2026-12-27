@@ -70,20 +70,15 @@ public sealed class DatasetsController : Controller
             });
         }
 
-        var exportsTask = _exportService.ListExportsAsync(id, ct);
-        var versionsTask = _versionService.ListVersionsAsync(id, ct);
-        var sourcesTask = _datasetService.ListSourcesAsync(id, page: 1, pageSize: 100, ct);
-        await Task.WhenAll(exportsTask, versionsTask, sourcesTask);
+        var exportsResult = await _exportService.ListExportsAsync(id, ct);
+        var versionsResult = await _versionService.ListVersionsAsync(id, ct);
+        var sourcesResult = await _datasetService.ListSourcesAsync(id, page: 1, pageSize: 100, ct);
 
         var normalizedTab = (tab ?? "grid").Trim().ToLowerInvariant();
         if (normalizedTab is not ("grid" or "exports" or "versions" or "sources"))
         {
             normalizedTab = "grid";
         }
-
-        var exportsResult = exportsTask.Result;
-        var versionsResult = versionsTask.Result;
-        var sourcesResult = sourcesTask.Result;
 
         var model = new DatasetDetailsViewModel
         {

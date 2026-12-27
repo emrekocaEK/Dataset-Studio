@@ -186,8 +186,8 @@ public partial class Program
 
             app.UseMiddleware<DatabaseGateMiddleware>();
             app.UseAuthentication();
-            app.UseAuthorization();
             app.UseMiddleware<FirstRunMiddleware>();
+            app.UseAuthorization();
 
             app.MapGet("/health", (IDatabaseState db) =>
                 Results.Ok(new

@@ -1,0 +1,4 @@
+{
+  "ConnectionStringProtected": "<managed automatically by the /Setup/Database screen via ASP.NET Data Protection>",
+  "Note": "Do NOT place plaintext passwords or API keys in appsettings.json. This file lives at %LOCALAPPDATA%\\DatasetStudio\\config.json when saved from the Setup screen."
+}
