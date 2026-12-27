@@ -102,15 +102,7 @@ public sealed class SchemaService
             Version = 1,
             CreatedAt = _clock.UtcNow
         };
-        schema.SetColumns(
-        [
-            new ColumnDefinition
-            {
-                Name = "content",
-                DisplayName = "Content",
-                DataType = Domain.Enums.ColumnDataType.Text
-            }
-        ]);
+        schema.SetColumns([]);
 
         await _schemas.AddAsync(schema, ct);
         project.CurrentSchemaId = schema.Id;

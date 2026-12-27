@@ -13,6 +13,7 @@ public sealed class DatasetService : IDatasetService
 {
     private readonly IProjectRepository _projects;
     private readonly ISchemaRepository _schemas;
+    private readonly SchemaService _schemaService;
     private readonly IDatasetRecordRepository _records;
     private readonly IRawRecordRepository _rawRecords;
     private readonly IDatasetVersionRepository _versions;
@@ -26,6 +27,7 @@ public sealed class DatasetService : IDatasetService
     public DatasetService(
         IProjectRepository projects,
         ISchemaRepository schemas,
+        SchemaService schemaService,
         IDatasetRecordRepository records,
         IRawRecordRepository rawRecords,
         IDatasetVersionRepository versions,
@@ -38,6 +40,7 @@ public sealed class DatasetService : IDatasetService
     {
         _projects = projects;
         _schemas = schemas;
+        _schemaService = schemaService;
         _records = records;
         _rawRecords = rawRecords;
         _versions = versions;
@@ -407,6 +410,66 @@ public sealed class DatasetService : IDatasetService
         var fileName = Path.GetFileName(fetch.StoragePath);
         var contentType = string.IsNullOrWhiteSpace(fetch.ContentType) ? "application/octet-stream" : fetch.ContentType;
         return Result<(Stream, string, string)>.Success((stream, fileName, contentType));
+    }
+
+    public async Task<Result<int>> ClearTableAsync(Guid projectId, bool resetSchema = true, CancellationToken ct = default)
+    {
+        var projResult = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, projectId, ct);
+        if (projResult.IsFailure)
+            return Result<int>.Failure(projResult.ErrorCode!, projResult.ErrorMessage!);
+
+        var project = projResult.Value!;
+        var deletedProcessed = await _records.DeleteByProjectAsync(projectId, ct);
+        var deletedRaw = await _rawRecords.DeleteByProjectAsync(projectId, ct);
+
+        if (resetSchema)
+        {
+            await _schemaService.CreateNextVersionAsync(project, [], ct);
+        }
+        else
+        {
+            project.UpdatedAt = _clock.UtcNow;
+            _projects.Update(project);
+            await _uow.SaveChangesAsync(ct);
+        }
+
+        await _audit.LogAsync("dataset.cleared", "Project", projectId.ToString(), projectId, new
+        {
+            deletedProcessed,
+            deletedRaw,
+            resetSchema
+        }, ct);
+
+        return Result<int>.Success(deletedProcessed);
+    }
+
+    public async Task<Result> DeleteColumnAsync(Guid projectId, string column, CancellationToken ct = default)
+    {
+        var projResult = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, projectId, ct);
+        if (projResult.IsFailure)
+            return Result.Failure(projResult.ErrorCode!, projResult.ErrorMessage!);
+
+        if (!DomainValidators.IsValidColumnName(column))
+            return Result.Validation([$"Geçersiz sütun adı: '{column}'."]);
+
+        var project = projResult.Value!;
+        var columns = await GetColumnsAsync(project, ct);
+        var remaining = columns.Where(c => !string.Equals(c.Name, column, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (remaining.Count == columns.Count)
+            return Result.Failure(ErrorCodes.NotFound, $"Sütun bulunamadı: '{column}'.");
+
+        var schemaRes = await _schemaService.CreateNextVersionAsync(project, remaining, ct);
+        if (schemaRes.IsFailure)
+            return Result.Failure(schemaRes.ErrorCode!, schemaRes.ErrorMessage!);
+
+        var affectedRows = await _records.DropJsonKeyAsync(projectId, column, ct);
+        await _audit.LogAsync("dataset.column_deleted", "DatasetSchema", schemaRes.Value!.Id.ToString(), projectId, new
+        {
+            column,
+            affectedRows
+        }, ct);
+
+        return Result.Success();
     }
 
     private async Task<IReadOnlyList<ColumnDefinition>> GetColumnsAsync(Project project, CancellationToken ct)

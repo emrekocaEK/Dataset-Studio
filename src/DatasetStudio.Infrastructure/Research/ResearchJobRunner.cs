@@ -55,8 +55,9 @@ public sealed class ResearchJobRunner
         JobKind jobKind = JobKind.Research;
         string? topic = null;
         bool isSeeded = false;
-        ResearchOptions options = new();
-        IReadOnlyList<ColumnDefinition> columns = [];
+        var options = new ResearchOptions();
+        var columnsHolder = new ColumnsHolder();
+        using var schemaLock = new SemaphoreSlim(1, 1);
 
         try
         {
@@ -84,7 +85,7 @@ public sealed class ResearchJobRunner
                 topic = job.Topic;
                 isSeeded = job.IsSeeded;
                 options = job.GetOptions();
-                columns = schema?.GetColumns() ?? [];
+                columnsHolder.Current = schema?.GetColumns() ?? [];
 
                 await _notifier.StatusAsync(new JobStatusDto(jobId, projectId, ResearchJobStatus.Running, null, null, _clock.UtcNow), CancellationToken.None);
                 if (project is not null)
@@ -103,7 +104,7 @@ public sealed class ResearchJobRunner
                 // Step 1: Seed sources once
                 if (!isSeeded && jobKind == JobKind.Research)
                 {
-                    await SeedSourcesAsync(jobId, projectId, ownerId, topic, options, columns, jobCts.Token);
+                    await SeedSourcesAsync(jobId, projectId, ownerId, topic, options, columnsHolder.Current, jobCts.Token);
                     await EmitProgressAsync(jobId, throttle, force: true);
                 }
 
@@ -111,6 +112,7 @@ public sealed class ResearchJobRunner
                 var parallelism = Math.Clamp(options.Parallelism, 1, 16);
                 var workers = new Task[parallelism];
                 var stopReason = (string?)null;
+                string? lastError = null;
                 var finalStatus = ResearchJobStatus.Completed;
                 var stopFlag = new StopState();
 
@@ -124,7 +126,8 @@ public sealed class ResearchJobRunner
                         jobKind,
                         topic,
                         options,
-                        columns,
+                        columnsHolder,
+                        schemaLock,
                         domainLastRequest,
                         domainLocks,
                         () => requestedAction,
@@ -153,7 +156,30 @@ public sealed class ResearchJobRunner
                     return;
                 }
 
-                await FinalizeJobAsync(jobId, projectId, ownerId, instanceId, finalStatus, stopReason, null);
+                // Zero-record failure rule: a research job that discovered 0 sources or extracted 0 records is FAILED, never Completed.
+                if (finalStatus == ResearchJobStatus.Completed)
+                {
+                    using var verifyScope = _scopeFactory.CreateScope();
+                    var verifyJobs = verifyScope.ServiceProvider.GetRequiredService<IResearchJobRepository>();
+                    var finalJob = await verifyJobs.GetByIdAsync(jobId, CancellationToken.None);
+                    if (finalJob is not null)
+                    {
+                        if (finalJob.DiscoveredCount == 0)
+                        {
+                            finalStatus = ResearchJobStatus.Failed;
+                            stopReason = "NoSourcesFound";
+                            lastError = "Hiçbir veri kaynağı bulunamadı. Konuyu daha spesifik yazın veya doğrudan veri seti URL'si (CSV/Parquet/JSON) ekleyin.";
+                        }
+                        else if (finalJob.RecordCount == 0)
+                        {
+                            finalStatus = ResearchJobStatus.Failed;
+                            stopReason = "NoRecordsExtracted";
+                            lastError = "Taranan kaynaklardan hiçbir yapılandırılmış veri kaydı çıkarılamadı (0 kayıt). Kaynak giriş duvarı/JS gerektiriyor veya veri tablosu içermiyor olabilir.";
+                        }
+                    }
+                }
+
+                await FinalizeJobAsync(jobId, projectId, ownerId, instanceId, finalStatus, stopReason, lastError);
                 await EmitProgressAsync(jobId, throttle, force: true);
             }
             finally
@@ -238,7 +264,8 @@ public sealed class ResearchJobRunner
 
         var addedCount = 0;
 
-        // Seed explicit user URLs
+        // Seed explicit user URLs (with smart upgrade for GitHub blob / Hugging Face dataset links)
+        var hfProvider = scope.ServiceProvider.GetService<Search.HuggingFaceDatasetProvider>();
         foreach (var rawUrl in options.Urls ?? [])
         {
             if (addedCount >= options.MaxSources)
@@ -247,17 +274,24 @@ public sealed class ResearchJobRunner
             if (string.IsNullOrWhiteSpace(rawUrl))
                 continue;
 
-            if (!normalizer.TryNormalize(rawUrl.Trim(), out var normalized, out var domain))
+            var candidateUrl = await UpgradeDatasetUrlAsync(rawUrl.Trim(), hfProvider, ct);
+
+            if (!normalizer.TryNormalize(candidateUrl, out var normalized, out var domain))
             {
                 await AddEventAsync(jobId, EventLevel.Warning, $"Skipping invalid URL: {rawUrl}", rawUrl, ct);
                 continue;
+            }
+
+            if (!string.Equals(candidateUrl, rawUrl.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                await AddEventAsync(jobId, EventLevel.Info, $"Akıllı URL dönüştürüldü: {candidateUrl}", candidateUrl, ct);
             }
 
             var src = new Source
             {
                 ProjectId = projectId,
                 JobId = jobId,
-                Url = rawUrl.Trim(),
+                Url = candidateUrl,
                 NormalizedUrl = normalized,
                 Domain = domain,
                 DiscoveryMethod = DiscoveryMethod.UserInput,
@@ -300,7 +334,7 @@ public sealed class ResearchJobRunner
                     if (!normalizer.TryNormalize(hit.Url, out var normalized, out var domain))
                         continue;
 
-                    var method = hit.Provider switch
+                    var method = hit.Method ?? hit.Provider switch
                     {
                         ProviderKind.Tavily => DiscoveryMethod.Tavily,
                         ProviderKind.Firecrawl => DiscoveryMethod.Firecrawl,
@@ -348,7 +382,8 @@ public sealed class ResearchJobRunner
         JobKind jobKind,
         string? topic,
         ResearchOptions options,
-        IReadOnlyList<ColumnDefinition> columns,
+        ColumnsHolder columnsHolder,
+        SemaphoreSlim schemaLock,
         ConcurrentDictionary<string, DateTimeOffset> domainLastRequest,
         ConcurrentDictionary<string, SemaphoreSlim> domainLocks,
         Func<RequestedAction> getAction,
@@ -428,7 +463,8 @@ public sealed class ResearchJobRunner
                 jobKind,
                 topic,
                 options,
-                columns,
+                columnsHolder,
+                schemaLock,
                 maxAttempts,
                 domainLastRequest,
                 domainLocks,
@@ -446,7 +482,8 @@ public sealed class ResearchJobRunner
         JobKind jobKind,
         string? topic,
         ResearchOptions options,
-        IReadOnlyList<ColumnDefinition> columns,
+        ColumnsHolder columnsHolder,
+        SemaphoreSlim schemaLock,
         int maxAttempts,
         ConcurrentDictionary<string, DateTimeOffset> domainLastRequest,
         ConcurrentDictionary<string, SemaphoreSlim> domainLocks,
@@ -598,9 +635,9 @@ public sealed class ResearchJobRunner
                     baseUri = finalUri;
             }
 
-            // Detect document format
+            // Detect document format (always prefer URL/filename extension over page Title!)
             var docKind = detector.Detect(
-                tracked.Title ?? tracked.Url,
+                tracked.Url,
                 contentType,
                 contentBytes.AsSpan(0, Math.Min(contentBytes.Length, 4096)));
 
@@ -656,8 +693,26 @@ public sealed class ResearchJobRunner
             }
 
             // Extract records
+            var currentColumns = columnsHolder.Current;
             var extractionCtx = new ExtractionContext(ownerId, projectId, jobId, tracked.Url, topic, options, markdownContent);
-            var extracted = await extractor.ExtractAsync(parsed, columns, extractionCtx, ct);
+            var extracted = await extractor.ExtractAsync(parsed, currentColumns, extractionCtx, ct);
+
+            // Auto-schema evolution: merge any newly discovered columns into the project's schema!
+            if (extracted.Count > 0 && (options.AutoSchema || currentColumns.Count == 0))
+            {
+                var discoveredBatch = extracted
+                    .Where(e => e.DiscoveredColumns is { Count: > 0 })
+                    .SelectMany(e => e.DiscoveredColumns!)
+                    .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+
+                if (discoveredBatch.Count > 0)
+                {
+                    await MergeDiscoveredColumnsAsync(projectId, jobId, discoveredBatch, columnsHolder, schemaLock, ct);
+                    currentColumns = columnsHolder.Current;
+                }
+            }
 
             var insertedCount = 0;
             if (extracted.Count > 0)
@@ -682,7 +737,7 @@ public sealed class ResearchJobRunner
                     };
                     rawEntities.Add(rawEntity);
 
-                    var coerced = columns.Count > 0 ? ValueCoercer.CoerceRecord(item.Values, columns) : new Dictionary<string, string?>(item.Values);
+                    var coerced = currentColumns.Count > 0 ? ValueCoercer.CoerceRecord(item.Values, currentColumns) : new Dictionary<string, string?>(item.Values);
                     var procHash = RecordData.ComputeContentHash(coerced);
                     coercedList.Add((rawEntity, coerced, procHash));
                 }
@@ -1063,6 +1118,134 @@ public sealed class ResearchJobRunner
     private sealed class ProgressThrottle
     {
         public long LastTick;
+    }
+
+    private sealed class ColumnsHolder
+    {
+        public volatile IReadOnlyList<ColumnDefinition> Current = [];
+    }
+
+    private async Task MergeDiscoveredColumnsAsync(
+        Guid projectId,
+        Guid jobId,
+        List<ColumnDefinition> discovered,
+        ColumnsHolder columnsHolder,
+        SemaphoreSlim schemaLock,
+        CancellationToken ct)
+    {
+        await schemaLock.WaitAsync(ct);
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var projects = scope.ServiceProvider.GetRequiredService<IProjectRepository>();
+            var schemas = scope.ServiceProvider.GetRequiredService<ISchemaRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+            var project = await projects.GetByIdAsync(projectId, ct);
+            if (project is null)
+                return;
+
+            var latest = project.CurrentSchemaId.HasValue
+                ? await schemas.GetByIdAsync(project.CurrentSchemaId.Value, ct)
+                : await schemas.GetLatestAsync(projectId, ct);
+
+            var existingCols = latest?.GetColumns() ?? [];
+            var existingNames = new HashSet<string>(existingCols.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+            var added = new List<ColumnDefinition>();
+
+            foreach (var col in discovered)
+            {
+                if (existingCols.Count >= 100)
+                    break;
+                if (existingNames.Add(col.Name))
+                {
+                    existingCols.Add(col);
+                    added.Add(col);
+                }
+            }
+
+            if (added.Count == 0)
+            {
+                columnsHolder.Current = existingCols;
+                return;
+            }
+
+            if (latest is not null && latest.Version == 1 && latest.GetColumns().Count == 0)
+            {
+                latest.SetColumns(existingCols);
+                db.DatasetSchemas.Update(latest);
+            }
+            else
+            {
+                var nextVersion = ((await schemas.GetLatestAsync(projectId, ct))?.Version ?? 0) + 1;
+                var newSchema = new DatasetSchema
+                {
+                    ProjectId = projectId,
+                    Version = nextVersion,
+                    CreatedAt = _clock.UtcNow
+                };
+                newSchema.SetColumns(existingCols);
+                await schemas.AddAsync(newSchema, ct);
+                project.CurrentSchemaId = newSchema.Id;
+                await db.ResearchJobs
+                    .Where(j => j.Id == jobId)
+                    .ExecuteUpdateAsync(s => s.SetProperty(j => j.SchemaId, newSchema.Id), ct);
+            }
+
+            project.UpdatedAt = _clock.UtcNow;
+            projects.Update(project);
+            await uow.SaveChangesAsync(ct);
+
+            columnsHolder.Current = existingCols;
+            var preview = string.Join(", ", added.Take(8).Select(c => c.Name));
+            if (added.Count > 8) preview += ", ...";
+            await AddEventAsync(jobId, EventLevel.Info, $"Otomatik şema güncellendi (+{added.Count} sütun, toplam {existingCols.Count}): {preview}", null, ct);
+        }
+        finally
+        {
+            schemaLock.Release();
+        }
+    }
+
+    private static async Task<string> UpgradeDatasetUrlAsync(
+        string url,
+        Search.HuggingFaceDatasetProvider? hfProvider,
+        CancellationToken ct)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return url;
+
+        // GitHub blob URL -> raw.githubusercontent.com
+        if (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var segments = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length >= 5 && string.Equals(segments[2], "blob", StringComparison.OrdinalIgnoreCase))
+            {
+                var owner = segments[0];
+                var repo = segments[1];
+                var branch = segments[3];
+                var filePath = string.Join('/', segments.Skip(4));
+                return $"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{filePath}";
+            }
+        }
+
+        // Hugging Face dataset page -> direct Parquet or datasets-server /rows JSON
+        if (hfProvider is not null &&
+            string.Equals(uri.Host, "huggingface.co", StringComparison.OrdinalIgnoreCase) &&
+            !uri.AbsolutePath.Contains("/resolve/", StringComparison.OrdinalIgnoreCase))
+        {
+            var segments = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length >= 3 && string.Equals(segments[0], "datasets", StringComparison.OrdinalIgnoreCase))
+            {
+                var datasetId = $"{segments[1]}/{segments[2]}";
+                var resolved = await hfProvider.TryResolveDatasetUrlAsync(datasetId, ct);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                    return resolved;
+            }
+        }
+
+        return url;
     }
 
     private sealed class StopState

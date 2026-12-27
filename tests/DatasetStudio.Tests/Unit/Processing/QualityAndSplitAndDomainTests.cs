@@ -180,7 +180,8 @@ public sealed class QualityAndSplitAndDomainTests
         Assert.False(DomainValidators.IsValidColumnName("bad-name"));
         Assert.False(DomainValidators.IsValidColumnName(""));
 
-        Assert.NotEmpty(DomainValidators.ValidateColumns([]));
+        Assert.Empty(DomainValidators.ValidateColumns([], allowEmpty: true));
+        Assert.NotEmpty(DomainValidators.ValidateColumns([], allowEmpty: false));
         Assert.NotEmpty(DomainValidators.ValidateColumns([
             new ColumnDefinition { Name = "dup" },
             new ColumnDefinition { Name = "DUP" }

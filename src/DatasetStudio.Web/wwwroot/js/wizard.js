@@ -658,6 +658,8 @@
       }
 
       if (step === 2 && designer) {
+        const schemaMode = form.querySelector('input[name="SchemaMode"]:checked')?.value || 'auto';
+        if (schemaMode === 'auto') return true;
         const res = designer.validate();
         if (!res.valid && window.DS) {
           window.DS.toast(res.globalErrors[0] || config.designerI18n?.errPattern || 'Fix invalid columns.', 'warning');
@@ -721,7 +723,24 @@
       });
     });
 
+    const manualSchemaPanel = document.getElementById('ds-manual-schema-panel');
+    function syncSchemaModeUi() {
+      const mode = form.querySelector('input[name="SchemaMode"]:checked')?.value || 'auto';
+      manualSchemaPanel?.classList.toggle('d-none', mode !== 'custom');
+    }
+    form.querySelectorAll('input[name="SchemaMode"]').forEach(r => r.addEventListener('change', syncSchemaModeUi));
+    syncSchemaModeUi();
+
     form.addEventListener('submit', e => {
+      const submitter = e.submitter;
+      const isQuickAuto = submitter && submitter.name === 'QuickAutoLaunch';
+      if (isQuickAuto) {
+        if (!validateStep(1)) {
+          e.preventDefault();
+          showStep(1);
+        }
+        return;
+      }
       if (designer) designer.syncHidden();
       for (let s = 1; s <= 3; s++) {
         if (!validateStep(s)) {

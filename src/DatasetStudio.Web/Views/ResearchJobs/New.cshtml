@@ -7,7 +7,7 @@
     var formats = new DocumentKind[]
     {
         DocumentKind.Html, DocumentKind.Csv, DocumentKind.Json,
-        DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf
+        DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf, DocumentKind.Parquet
     };
     var durationPresets = new (string Value, string LabelKey)[]
     {
@@ -120,15 +120,51 @@
                 <div class="form-text">@L["wizard.field.topicHint"]</div>
             </div>
         </div>
+
+        <div class="mt-4 p-3 rounded-4 d-flex flex-wrap align-items-center justify-content-between gap-3"
+             style="background:var(--ds-gradient-soft);border:1px solid rgba(59,130,246,0.28);">
+            <div>
+                <div class="fw-bold small"><i class="bi bi-magic me-1 text-primary"></i>@L["wizard.quickAuto.title"]</div>
+                <div class="small text-muted">@L["wizard.quickAuto.subtitle"]</div>
+            </div>
+            <button type="submit" name="QuickAutoLaunch" value="true" id="ds-quick-auto-btn" class="ds-btn-gradient px-4 flex-shrink-0">
+                <i class="bi bi-rocket-takeoff-fill"></i>
+                <span>@L["wizard.quickAuto.button"]</span>
+            </button>
+        </div>
     </div>
 
-    <!-- STEP 2: Dynamic Column Designer -->
+    <!-- STEP 2: Schema Mode & Dynamic Column Designer -->
     <div class="ds-card mb-4 d-none" data-wizard-panel="2" id="ds-wizard-column-designer">
-        <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
-            <div>
-                <h4 class="fw-bold mb-1">@L["wizard.step2.title"]</h4>
-                <p class="small text-muted mb-0">@L["wizard.step2.subtitle"]</p>
+        <h4 class="fw-bold mb-1">@L["wizard.step2.title"]</h4>
+        <p class="small text-muted mb-3">@L["wizard.step2.subtitle"]</p>
+
+        <div class="row g-3 mb-4">
+            <div class="col-12 col-md-6">
+                <input type="radio" class="btn-check" name="SchemaMode" id="schemaModeAuto" value="auto" @(Model.SchemaMode != "custom" ? "checked" : "") />
+                <label class="btn btn-outline-primary w-100 text-start p-3 rounded-4 h-100" for="schemaModeAuto" style="border-color:var(--ds-border-strong);color:var(--ds-text);">
+                    <div class="d-flex align-items-center gap-2 fw-bold mb-1">
+                        <i class="bi bi-stars text-primary fs-5"></i>
+                        <span>@L["wizard.schemaMode.autoTitle"]</span>
+                        <span class="ds-badge ds-badge-emerald ms-auto">@L["wizard.schemaMode.recommended"]</span>
+                    </div>
+                    <div class="small text-muted">@L["wizard.schemaMode.autoDesc"]</div>
+                </label>
             </div>
+            <div class="col-12 col-md-6">
+                <input type="radio" class="btn-check" name="SchemaMode" id="schemaModeCustom" value="custom" @(Model.SchemaMode == "custom" ? "checked" : "") />
+                <label class="btn btn-outline-primary w-100 text-start p-3 rounded-4 h-100" for="schemaModeCustom" style="border-color:var(--ds-border-strong);color:var(--ds-text);">
+                    <div class="d-flex align-items-center gap-2 fw-bold mb-1">
+                        <i class="bi bi-layout-three-columns text-primary fs-5"></i>
+                        <span>@L["wizard.schemaMode.customTitle"]</span>
+                    </div>
+                    <div class="small text-muted">@L["wizard.schemaMode.customDesc"]</div>
+                </label>
+            </div>
+        </div>
+
+        <div id="ds-manual-schema-panel" class="@(Model.SchemaMode == "custom" ? "" : "d-none")">
+        <div class="d-flex flex-wrap align-items-start justify-content-end gap-2 mb-3">
             <div class="d-flex flex-wrap gap-2">
                 <button type="button" class="ds-btn-soft py-1 px-2 small" data-bs-toggle="modal" data-bs-target="#ds-schema-import-modal">
                     <i class="bi bi-upload"></i><span>@L["wizard.schema.importJson"]</span>
@@ -154,12 +190,13 @@
         <div data-cd-rows></div>
         <div class="text-center text-muted py-4 small d-none" data-cd-empty>@L["wizard.schema.empty"]</div>
 
-        <input type="hidden" id="ColumnsJson" name="ColumnsJson" value="@Model.ColumnsJson" />
-
         <div id="ds-save-schema-wrap" class="form-check form-switch mt-3 pt-3 border-top" style="border-color:var(--ds-border)!important;">
             <input class="form-check-input" type="checkbox" id="SaveSchemaChanges" name="SaveSchemaChanges" value="true" @(Model.SaveSchemaChanges ? "checked" : "") />
             <label class="form-check-label small" for="SaveSchemaChanges">@L["wizard.field.updateSchema"]</label>
         </div>
+        </div>
+
+        <input type="hidden" id="ColumnsJson" name="ColumnsJson" value="@Model.ColumnsJson" />
     </div>
 
     <!-- STEP 3: Sources -->

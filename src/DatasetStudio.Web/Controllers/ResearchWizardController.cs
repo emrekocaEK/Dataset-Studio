@@ -65,23 +65,48 @@ public sealed class ResearchWizardController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> New(ResearchWizardViewModel model, CancellationToken ct = default)
     {
-        List<ColumnDefinition> columns;
-        try
+        var isAutoSchema = model.QuickAutoLaunch || string.Equals(model.SchemaMode, "auto", StringComparison.OrdinalIgnoreCase);
+
+        List<ColumnDefinition> columns = [];
+        if (!isAutoSchema)
         {
-            columns = JsonSerializer.Deserialize<List<ColumnDefinition>>(
-                string.IsNullOrWhiteSpace(model.ColumnsJson) ? "[]" : model.ColumnsJson,
-                ResearchOptions.JsonOptions) ?? [];
+            try
+            {
+                columns = JsonSerializer.Deserialize<List<ColumnDefinition>>(
+                    string.IsNullOrWhiteSpace(model.ColumnsJson) ? "[]" : model.ColumnsJson,
+                    ResearchOptions.JsonOptions) ?? [];
+            }
+            catch (JsonException)
+            {
+                columns = [];
+                ModelState.AddModelError(nameof(model.ColumnsJson), _localizer["wizard.schema.importInvalid"].Value);
+            }
+
+            var colErrors = DomainValidators.ValidateColumns(columns, allowEmpty: true);
+            foreach (var err in colErrors)
+            {
+                ModelState.AddModelError(nameof(model.ColumnsJson), err);
+            }
         }
-        catch (JsonException)
+        else if (!string.IsNullOrWhiteSpace(model.ColumnsJson) && model.ColumnsJson.Trim() != "[]")
         {
-            columns = [];
-            ModelState.AddModelError(nameof(model.ColumnsJson), _localizer["wizard.schema.importInvalid"].Value);
+            // Keep existing project columns when adding auto-expanding research onto an existing project
+            try
+            {
+                columns = JsonSerializer.Deserialize<List<ColumnDefinition>>(model.ColumnsJson, ResearchOptions.JsonOptions) ?? [];
+            }
+            catch (JsonException)
+            {
+                columns = [];
+            }
         }
 
-        var colErrors = DomainValidators.ValidateColumns(columns);
-        foreach (var err in colErrors)
+        if (model.QuickAutoLaunch && string.IsNullOrWhiteSpace(model.JobName))
         {
-            ModelState.AddModelError(nameof(model.ColumnsJson), err);
+            model.JobName = string.IsNullOrWhiteSpace(model.Topic)
+                ? $"Research {DateTime.Now:yyyy-MM-dd HH:mm}"
+                : $"{model.Topic.Trim()[..Math.Min(model.Topic.Trim().Length, 60)]} Research";
+            ModelState.Remove(nameof(model.JobName));
         }
 
         var isNewProject = string.Equals(model.ProjectMode, "new", StringComparison.OrdinalIgnoreCase);
@@ -152,12 +177,18 @@ public sealed class ResearchWizardController : Controller
 
         var allowedFormats = model.AllowedFormats is { Count: > 0 }
             ? model.AllowedFormats.Distinct().ToList()
-            : [DocumentKind.Html, DocumentKind.Csv, DocumentKind.Json, DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf];
+            : [DocumentKind.Html, DocumentKind.Csv, DocumentKind.Json, DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf, DocumentKind.Parquet];
+
+        if (isAutoSchema && !allowedFormats.Contains(DocumentKind.Parquet))
+        {
+            allowedFormats.Add(DocumentKind.Parquet);
+        }
 
         var options = new ResearchOptions
         {
             Urls = parsedUrls,
-            AutoDiscover = model.AutoDiscover,
+            AutoDiscover = model.QuickAutoLaunch || model.AutoDiscover,
+            AutoSchema = isAutoSchema || columns.Count == 0,
             MaxSources = Math.Clamp(model.MaxSources, 1, 5000),
             MaxDepth = Math.Clamp(model.MaxDepth, 0, 5),
             SameDomainOnly = model.SameDomainOnly,
@@ -245,7 +276,8 @@ public sealed class ResearchWizardController : Controller
             }
             else
             {
-                model.ColumnsJson = JsonSerializer.Serialize(SchemaTemplates.Get("products"), ResearchOptions.JsonOptions);
+                model.ColumnsJson = "[]";
+                model.SchemaMode = "auto";
             }
         }
     }

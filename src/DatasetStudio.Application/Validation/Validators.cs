@@ -31,14 +31,12 @@ public sealed class ColumnsCollectionValidator : AbstractValidator<IReadOnlyList
     {
         RuleFor(x => x)
             .NotNull()
-            .Must(cols => cols is not null && cols.Count > 0)
-            .WithMessage("At least one column is required.")
             .Must(cols => cols is null || cols.Count <= 100)
             .WithMessage("At most 100 columns are allowed.")
             .Custom((cols, ctx) =>
             {
                 if (cols is null) return;
-                foreach (var error in DomainValidators.ValidateColumns(cols))
+                foreach (var error in DomainValidators.ValidateColumns(cols, allowEmpty: true))
                 {
                     ctx.AddFailure(error);
                 }
@@ -64,7 +62,7 @@ public sealed class CreateProjectRequestValidator : AbstractValidator<CreateProj
             .NotNull().WithMessage("Columns are required.")
             .Custom((cols, ctx) =>
             {
-                foreach (var error in DomainValidators.ValidateColumns(cols))
+                foreach (var error in DomainValidators.ValidateColumns(cols, allowEmpty: true))
                 {
                     ctx.AddFailure("Columns", error);
                 }

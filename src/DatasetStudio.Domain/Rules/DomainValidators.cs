@@ -11,12 +11,18 @@ public static partial class DomainValidators
     public static bool IsValidColumnName(string? name)
         => !string.IsNullOrWhiteSpace(name) && ColumnNameRegex().IsMatch(name);
 
-    public static IReadOnlyList<string> ValidateColumns(IReadOnlyCollection<ColumnDefinition>? columns)
+    public static IReadOnlyList<string> ValidateColumns(IReadOnlyCollection<ColumnDefinition>? columns, bool allowEmpty = true)
     {
         var errors = new List<string>();
-        if (columns is null || columns.Count == 0)
+        if (columns is null)
         {
-            errors.Add("At least one column is required.");
+            errors.Add("Columns collection cannot be null.");
+            return errors;
+        }
+        if (columns.Count == 0)
+        {
+            if (!allowEmpty)
+                errors.Add("At least one column is required.");
             return errors;
         }
         if (columns.Count > 100)

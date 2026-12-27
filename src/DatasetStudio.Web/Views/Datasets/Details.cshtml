@@ -690,6 +690,21 @@ else
                 <i class="bi bi-shield-check"></i>
                 <span>@L["datasets.details.actionQuality"]</span>
             </a>
+            <form method="post" action="/Datasets/Clear/@project.Id" class="d-inline m-0" id="ds-clear-table-form">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="resetSchema" value="true" />
+                <button type="submit" class="ds-btn-soft text-warning" title="@L["datasets.clear.button"]">
+                    <i class="bi bi-eraser"></i>
+                    <span>@L["datasets.clear.button"]</span>
+                </button>
+            </form>
+            <form method="post" action="/Datasets/Delete/@project.Id" class="d-inline m-0" id="ds-delete-dataset-form">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="ds-btn-soft text-danger" title="@L["datasets.delete.button"]">
+                    <i class="bi bi-trash3"></i>
+                    <span>@L["datasets.delete.button"]</span>
+                </button>
+            </form>
             <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#dsExportModal">
                 <i class="bi bi-download"></i>
                 <span>@L["datasets.details.actionExport"]</span>
@@ -1284,5 +1299,38 @@ else
 
     @section Scripts {
         <script src="~/js/datagrid.js" asp-append-version="true"></script>
+        <script>
+            (function () {
+                const clearForm = document.getElementById('ds-clear-table-form');
+                clearForm?.addEventListener('submit', async e => {
+                    e.preventDefault();
+                    const ok = await window.DS.confirm(
+                        @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.clear.confirmTitle"].Value)),
+                        @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.clear.confirmBody"].Value)),
+                        {
+                            confirmText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.clear.button"].Value)),
+                            cancelText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["common.cancel"].Value)),
+                            danger: true
+                        }
+                    );
+                    if (ok) clearForm.submit();
+                });
+
+                const delForm = document.getElementById('ds-delete-dataset-form');
+                delForm?.addEventListener('submit', async e => {
+                    e.preventDefault();
+                    const ok = await window.DS.confirm(
+                        @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.delete.confirmTitle"].Value)),
+                        @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.delete.confirmBody"].Value)),
+                        {
+                            confirmText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.delete.button"].Value)),
+                            cancelText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["common.cancel"].Value)),
+                            danger: true
+                        }
+                    );
+                    if (ok) delForm.submit();
+                });
+            })();
+        </script>
     }
 }

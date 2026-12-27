@@ -128,6 +128,26 @@ public sealed class ResearchJobsController : Controller
     public Task<IActionResult> Continue(Guid id, [FromForm] string? returnUrl = null, CancellationToken ct = default) =>
         ExecuteActionAsync(id, _jobService.ContinueAsync, "research.action.continuedSuccess", returnUrl, ct);
 
+    [HttpPost("Delete/{id:guid}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct = default)
+    {
+        var isAjax = string.Equals(Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
+        var result = await _jobService.DeleteAsync(id, ct);
+        if (result.IsFailure)
+        {
+            if (isAjax)
+                return StatusCode(MapFailureStatusCode(result.ErrorCode), new { ok = false, message = result.ErrorMessage });
+            TempData["Error"] = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value;
+            return RedirectToAction(nameof(Index));
+        }
+
+        TempData["Success"] = _localizer["research.action.deletedSuccess"].Value;
+        if (isAjax)
+            return Ok(new { ok = true, redirectUrl = Url.Action(nameof(Index)) ?? "/ResearchJobs" });
+        return RedirectToAction(nameof(Index));
+    }
+
     [HttpGet("Progress/{id:guid}")]
     public async Task<IActionResult> Progress(Guid id, CancellationToken ct = default)
     {

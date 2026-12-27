@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  const ALLOWED_EXTS = ['.csv', '.json', '.jsonl', '.xlsx', '.pdf'];
+  const ALLOWED_EXTS = ['.csv', '.json', '.jsonl', '.xlsx', '.pdf', '.parquet'];
   const MAX_FILE_BYTES = 100 * 1024 * 1024;
 
   function formatBytes(bytes) {

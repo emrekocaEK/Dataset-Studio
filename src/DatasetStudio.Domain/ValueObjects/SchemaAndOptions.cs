@@ -22,6 +22,7 @@ public sealed class ResearchOptions
 {
     public List<string> Urls { get; set; } = [];
     public bool AutoDiscover { get; set; } = true;
+    public bool AutoSchema { get; set; } = true;
     public int MaxSources { get; set; } = 200;
     public int MaxDepth { get; set; } = 1;
     public bool SameDomainOnly { get; set; } = true;
@@ -36,7 +37,8 @@ public sealed class ResearchOptions
         DocumentKind.Json,
         DocumentKind.Jsonl,
         DocumentKind.Xlsx,
-        DocumentKind.Pdf
+        DocumentKind.Pdf,
+        DocumentKind.Parquet
     ];
     public List<string> IncludeKeywords { get; set; } = [];
     public List<string> ExcludeKeywords { get; set; } = [];

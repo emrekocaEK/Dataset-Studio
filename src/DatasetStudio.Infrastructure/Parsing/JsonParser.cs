@@ -44,6 +44,29 @@ public sealed class JsonParser : IDocumentParser
         }
         else if (root.ValueKind == JsonValueKind.Object)
         {
+            // Hugging Face Datasets Server /rows response: { "rows": [ { "row_idx": 0, "row": { ... } } ] }
+            if (root.TryGetProperty("rows", out var hfRows) && hfRows.ValueKind == JsonValueKind.Array)
+            {
+                var unwrapped = new List<Dictionary<string, string?>>();
+                foreach (var entry in hfRows.EnumerateArray())
+                {
+                    if (entry.ValueKind == JsonValueKind.Object &&
+                        entry.TryGetProperty("row", out var innerRow) &&
+                        innerRow.ValueKind == JsonValueKind.Object)
+                    {
+                        var flat = new Dictionary<string, string?>(StringComparer.Ordinal);
+                        FlattenElement(innerRow, string.Empty, flat);
+                        if (flat.Count > 0)
+                            unwrapped.Add(flat);
+                    }
+                }
+                if (unwrapped.Count > 0)
+                {
+                    rows.AddRange(unwrapped);
+                    return rows;
+                }
+            }
+
             JsonElement? firstObjArray = null;
             JsonElement? firstAnyArray = null;
 

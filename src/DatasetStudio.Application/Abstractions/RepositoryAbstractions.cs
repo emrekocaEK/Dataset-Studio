@@ -49,6 +49,8 @@ public interface IResearchJobRepository
     Task IncrementCountersAsync(Guid jobId, JobCounterDelta delta, CancellationToken ct = default);
     Task MarkSeededAsync(Guid jobId, CancellationToken ct = default);
     Task<int> RecoverOrphanedJobsAsync(bool resumeInterrupted, CancellationToken ct = default);
+    Task<int> DeleteByIdAsync(Guid jobId, CancellationToken ct = default);
+    Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default);
 }
 
 public interface IJobEventRepository
@@ -81,6 +83,7 @@ public interface IRawRecordRepository
     Task AddRangeAsync(IEnumerable<RawRecord> records, CancellationToken ct = default);
     Task<RawRecord?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<int> CountByProjectAsync(Guid projectId, CancellationToken ct = default);
+    Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default);
 }
 
 public sealed class RecordGridQuery
@@ -105,6 +108,8 @@ public interface IDatasetRecordRepository
     IAsyncEnumerable<DatasetRecord> StreamByProjectAsync(Guid projectId, DataSplit? split = null, CancellationToken ct = default);
     Task<int> CountAsync(Guid? ownerId = null, Guid? projectId = null, CancellationToken ct = default);
     Task<int> DeleteByIdsAsync(Guid projectId, IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
+    Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default);
+    Task<int> DropJsonKeyAsync(Guid projectId, string column, CancellationToken ct = default);
     Task ReplaceAllForProjectAsync(Guid projectId, IReadOnlyList<DatasetRecord> newRecords, CancellationToken ct = default);
     Task<IReadOnlyDictionary<Guid, string>> GetSourceUrlsAsync(IEnumerable<Guid> rawRecordIds, CancellationToken ct = default);
     Task<IReadOnlyDictionary<DateOnly, int>> CountByDayAsync(Guid? ownerId, int days, CancellationToken ct = default);

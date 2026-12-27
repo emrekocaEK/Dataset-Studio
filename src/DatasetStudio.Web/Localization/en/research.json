@@ -104,5 +104,8 @@
   "research.details.sources.colError": "Error",
   "research.details.sources.empty": "No sources discovered for this filter yet.",
   "research.details.sources.refresh": "Refresh",
-  "research.details.sources.showingCount": "{0} source(s)"
+  "research.details.sources.showingCount": "{0} source(s)",
+  "research.action.delete": "Delete",
+  "research.action.confirmDeleteBody": "Delete this research job permanently?",
+  "research.action.deletedSuccess": "Research job deleted."
 }

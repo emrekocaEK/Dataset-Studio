@@ -297,6 +297,23 @@ public sealed class ResearchJobService : IResearchJobService
         return Result.Success();
     }
 
+    public async Task<Result> DeleteAsync(Guid jobId, CancellationToken ct = default)
+    {
+        var jobResult = await RequireOwnedJobAsync(jobId, ct);
+        if (jobResult.IsFailure)
+            return Result.Failure(jobResult.ErrorCode!, jobResult.ErrorMessage!);
+
+        var (job, project) = jobResult.Value!;
+        if (job.Status == ResearchJobStatus.Running)
+            return Result.Failure(ErrorCodes.InvalidState, "Önce çalışan araştırmayı durdurun.");
+
+        var name = job.Name;
+        await _jobs.DeleteByIdAsync(job.Id, ct);
+        await _audit.LogAsync("job.deleted", "ResearchJob", jobId.ToString(), project.Id, new { name }, ct);
+        await _notifier.DashboardChangedAsync(project.OwnerId, ct);
+        return Result.Success();
+    }
+
     public async Task<Result<JobProgressDto>> GetProgressAsync(Guid jobId, CancellationToken ct = default)
     {
         var jobResult = await RequireOwnedJobAsync(jobId, ct);

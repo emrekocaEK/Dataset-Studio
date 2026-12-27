@@ -186,6 +186,12 @@ public sealed class ResearchJobRepository : IResearchJobRepository
 
         return affected;
     }
+
+    public Task<int> DeleteByIdAsync(Guid jobId, CancellationToken ct = default)
+        => _db.ResearchJobs.Where(j => j.Id == jobId).ExecuteDeleteAsync(ct);
+
+    public Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default)
+        => _db.ResearchJobs.Where(j => j.ProjectId == projectId).ExecuteDeleteAsync(ct);
 }
 
 public sealed class JobEventRepository : IJobEventRepository

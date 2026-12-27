@@ -150,6 +150,11 @@ public partial class Program
 
             // MVC & SignalR
             builder.Services.AddControllersWithViews()
+                .AddJsonOptions(opts =>
+                {
+                    opts.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
+                    opts.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+                })
                 .AddViewLocalization()
                 .AddDataAnnotationsLocalization(opts =>
                 {

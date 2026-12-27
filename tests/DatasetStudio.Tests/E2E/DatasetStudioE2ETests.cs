@@ -36,7 +36,8 @@ public sealed partial class DatasetStudioE2ETests
 
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web)
     {
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
     [SkippableFact]
@@ -374,7 +375,8 @@ public sealed partial class DatasetStudioE2ETests
 
         var firstRun = await WaitForJobStatusAsync(
             http, jobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(20));
-        Assert.Equal(ResearchJobStatus.Completed, firstRun.Status);
+        // Zero-record rule: when all sources fail and 0 records are extracted, the job MUST be marked Failed!
+        Assert.Equal(ResearchJobStatus.Failed, firstRun.Status);
         Assert.True(firstRun.FailedCount >= 1, "Expected initial run to record a failed source.");
 
         // Flip endpoint to 200 OK and trigger Retry
@@ -391,6 +393,111 @@ public sealed partial class DatasetStudioE2ETests
         await using var conn = await db.OpenConnectionAsync();
         await WaitUntilAsync(async () => await CountTableByProjectAsync(conn, "DatasetRecords", projectId) >= 1, TimeSpan.FromSeconds(15));
         Assert.True(await CountTableByProjectAsync(conn, "DatasetRecords", projectId) >= 1);
+    }
+
+    [SkippableFact]
+    public async Task S18_AutoSchema_ZeroRecordFailure_And_TableProjectJobDeletion()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        await using var fixture = await FixtureWebServer.StartAsync();
+        await using var factory = new DatasetStudioWebFactory(db.ConnectionString);
+        await factory.WaitForDatabaseReadyAsync();
+        using var http = new AntiforgeryHttpClient(factory);
+
+        await RegisterAdminAsync(http);
+
+        // 1. Create project with Auto-Schema (0 predefined columns!)
+        Guid projectId;
+        using (var createResp = await http.PostFormAsync("/Projects", "/Projects/Create",
+        [
+            new("Name", "Auto Schema Project"),
+            new("Topic", "Fixture CSV"),
+            new("TemplateKey", "auto")
+        ]))
+        {
+            Assert.True(createResp.StatusCode == HttpStatusCode.Redirect);
+            projectId = Guid.Parse(createResp.Headers.Location!.ToString().Split('/').Last());
+        }
+
+        // 2. Launch auto-schema research job pointing directly at /data.csv
+        Guid csvJobId;
+        using (var launchResp = await http.PostFormAsync("/ResearchJobs/New", "/ResearchJobs/New",
+        [
+            new("ProjectMode", "existing"),
+            new("ProjectId", projectId.ToString()),
+            new("JobName", "Auto CSV Job"),
+            new("Topic", "Sample CSV"),
+            new("SchemaMode", "auto"),
+            new("QuickAutoLaunch", "true"),
+            new("UrlsText", $"{fixture.BaseUrl}/data.csv"),
+            new("AutoDiscover", "false"),
+            new("ColumnsJson", "[]")
+        ]))
+        {
+            Assert.True(launchResp.StatusCode == HttpStatusCode.Redirect, $"Wizard redirect failed: {(int)launchResp.StatusCode}");
+            csvJobId = Guid.Parse(launchResp.Headers.Location!.ToString().Split('/').Last());
+        }
+
+        var csvDone = await WaitForJobStatusAsync(http, csvJobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(25));
+        Assert.Equal(ResearchJobStatus.Completed, csvDone.Status);
+        Assert.True(csvDone.RecordCount >= 3, $"Expected >= 3 auto-extracted CSV rows, got {csvDone.RecordCount}.");
+
+        // Verify schema columns were auto-discovered!
+        string firstCol;
+        using (var recResp = await http.GetAsync($"/Datasets/Records/{projectId}"))
+        {
+            var body = await recResp.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.OK, recResp.StatusCode);
+            using var doc = JsonDocument.Parse(body);
+            var cols = doc.RootElement.GetProperty("columns");
+            Assert.True(cols.GetArrayLength() >= 2, $"Expected auto-discovered columns >= 2, got {cols.GetArrayLength()}");
+            firstCol = cols[0].GetProperty("name").GetString()!;
+        }
+
+        // 3. Zero-record failure: point at a failed endpoint (0 records) -> MUST end Failed
+        var failJobId = await LaunchResearchJobAsync(
+            http, projectId, "Zero Record Job",
+            urls: [$"{fixture.BaseUrl}/controlled-fail"],
+            maxDepth: 0, maxRetries: 1, parallelism: 1);
+        var failDone = await WaitForJobStatusAsync(http, failJobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(20));
+        Assert.Equal(ResearchJobStatus.Failed, failDone.Status);
+        await using (var errConn = await db.OpenConnectionAsync())
+        await using (var errCmd = errConn.CreateCommand())
+        {
+            errCmd.CommandText = """SELECT "LastError" FROM "ResearchJobs" WHERE "Id" = @jid""";
+            errCmd.Parameters.AddWithValue("jid", failJobId);
+            var lastError = (string?)await errCmd.ExecuteScalarAsync();
+            Assert.False(string.IsNullOrWhiteSpace(lastError));
+        }
+
+        // 4. Delete research job
+        using (var delJobResp = await http.PostFormAsync("/ResearchJobs", $"/ResearchJobs/Delete/{failJobId}", [], ajax: true))
+        {
+            Assert.Equal(HttpStatusCode.OK, delJobResp.StatusCode);
+        }
+
+        // 5. Delete single column from schema + records
+        using (var delColResp = await http.PostJsonAsync($"/Datasets/Details/{projectId}", $"/Datasets/DeleteColumn/{projectId}", new { column = firstCol }))
+        {
+            Assert.Equal(HttpStatusCode.OK, delColResp.StatusCode);
+        }
+
+        // 6. Clear table & reset schema
+        using (var clearResp = await http.PostFormAsync($"/Datasets/Details/{projectId}", $"/Datasets/Clear/{projectId}", [new("resetSchema", "true")], ajax: true))
+        {
+            Assert.Equal(HttpStatusCode.OK, clearResp.StatusCode);
+        }
+
+        await using var conn2 = await db.OpenConnectionAsync();
+        Assert.Equal(0, await CountTableByProjectAsync(conn2, "DatasetRecords", projectId));
+
+        // 7. Delete project that owned jobs & schemas (no FK 23503 error!)
+        using (var delProjResp = await http.PostFormAsync("/Datasets", $"/Datasets/Delete/{projectId}", [], ajax: true))
+        {
+            var body = await delProjResp.Content.ReadAsStringAsync();
+            Assert.True(delProjResp.StatusCode == HttpStatusCode.OK, $"Delete project failed: {(int)delProjResp.StatusCode} {body}");
+        }
+        Assert.Equal(0, await CountTableByProjectAsync(conn2, "ResearchJobs", projectId));
     }
 
     [SkippableFact]
@@ -782,7 +889,7 @@ public sealed partial class DatasetStudioE2ETests
                 await RegisterAdminAsync(http1);
 
                 using (var saveResp = await http1.PostJsonAsync("/Settings", "/Settings/SaveProviderKey",
-                    new { provider = (int)ProviderKind.Gemini, apiKey = fakeSecret }))
+                    new { provider = "Gemini", apiKey = fakeSecret }))
                 {
                     var body = await saveResp.Content.ReadAsStringAsync();
                     Assert.True(saveResp.StatusCode == HttpStatusCode.OK, $"SaveProviderKey failed: {body}");

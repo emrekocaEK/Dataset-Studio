@@ -3,6 +3,7 @@ using DatasetStudio.Application.Abstractions;
 using DatasetStudio.Application.Common;
 using DatasetStudio.Application.Processing;
 using DatasetStudio.Domain.Enums;
+using DatasetStudio.Domain.Rules;
 using DatasetStudio.Domain.ValueObjects;
 using DatasetStudio.Infrastructure.Parsing;
 using Microsoft.Extensions.Logging;
@@ -13,6 +14,8 @@ public sealed class RecordExtractor : IRecordExtractor
 {
     private const int MaxAiContentChars = 30_000;
     private const int MaxFallbackTextChars = 100_000;
+    private const int MaxAutoColumns = 100;
+    private const int MaxAiAutoColumns = 60;
 
     private static readonly HashSet<string> FallbackTextColumnNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -39,10 +42,12 @@ public sealed class RecordExtractor : IRecordExtractor
         ExtractionContext context,
         CancellationToken ct = default)
     {
-        if (columns.Count == 0)
-            return [];
-
         var results = new List<ExtractedRecord>();
+        var autoExpand = columns.Count == 0 || context.Options.AutoSchema;
+        var effectiveColumns = new List<ColumnDefinition>(columns);
+        var newlyDiscovered = new List<ColumnDefinition>();
+        var usedNames = new HashSet<string>(columns.Select(c => c.Name), StringComparer.OrdinalIgnoreCase);
+
         var aiCtx = new AiExtractionContext(
             context.UserId,
             context.ProjectId,
@@ -50,7 +55,7 @@ public sealed class RecordExtractor : IRecordExtractor
             context.SourceUrl,
             context.Topic);
 
-        // 1. Tables / structured rows
+        // 1. Tables / structured rows (CSV, JSON, JSONL, XLSX, Parquet, HTML tables)
         if (document.Tables.Count > 0)
         {
             var extractorKind = document.Kind switch
@@ -59,6 +64,7 @@ public sealed class RecordExtractor : IRecordExtractor
                 DocumentKind.Json => ExtractorKind.Json,
                 DocumentKind.Jsonl => ExtractorKind.Jsonl,
                 DocumentKind.Xlsx => ExtractorKind.Xlsx,
+                DocumentKind.Parquet => ExtractorKind.Parquet,
                 _ => ExtractorKind.HtmlTable
             };
 
@@ -67,27 +73,65 @@ public sealed class RecordExtractor : IRecordExtractor
                 if (table.Headers.Count == 0 || table.Rows.Count == 0)
                     continue;
 
-                var mapping = SchemaMapper.Map(table.Headers, columns);
-                var coverageThreshold = Math.Min(table.Headers.Count, columns.Count);
-                if (context.Options.UseAiExtraction && coverageThreshold > 0 && mapping.Count * 2 < coverageThreshold)
+                // Skip small HTML layout/navigation tables when discovering schema automatically
+                if (document.Kind == DocumentKind.Html && columns.Count == 0)
                 {
-                    try
+                    var nonEmptyHeaders = table.Headers.Count(h => !string.IsNullOrWhiteSpace(h));
+                    if (nonEmptyHeaders < 2 || table.Rows.Count < 2)
+                        continue;
+                }
+
+                var mapping = effectiveColumns.Count > 0
+                    ? SchemaMapper.Map(table.Headers, effectiveColumns)
+                    : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                if (!autoExpand && effectiveColumns.Count > 0)
+                {
+                    var coverageThreshold = Math.Min(table.Headers.Count, effectiveColumns.Count);
+                    if (context.Options.UseAiExtraction && coverageThreshold > 0 && mapping.Count * 2 < coverageThreshold)
                     {
-                        var aiMapping = await _aiProvider.MapHeadersAsync(table.Headers, columns, aiCtx, ct);
-                        if (aiMapping is not null)
+                        try
                         {
-                            foreach (var kv in aiMapping)
+                            var aiMapping = await _aiProvider.MapHeadersAsync(table.Headers, effectiveColumns, aiCtx, ct);
+                            if (aiMapping is not null)
                             {
-                                if (!mapping.ContainsKey(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                                foreach (var kv in aiMapping)
                                 {
-                                    mapping[kv.Key] = kv.Value;
+                                    if (!mapping.ContainsKey(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                                    {
+                                        mapping[kv.Key] = kv.Value;
+                                    }
                                 }
                             }
                         }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            _logger.LogWarning(ex, "AI header mapping failed for {SourceUrl}.", context.SourceUrl);
+                        }
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                }
+                else if (autoExpand)
+                {
+                    for (var colIdx = 0; colIdx < table.Headers.Count && effectiveColumns.Count < MaxAutoColumns; colIdx++)
                     {
-                        _logger.LogWarning(ex, "AI header mapping failed for {SourceUrl}.", context.SourceUrl);
+                        var header = table.Headers[colIdx];
+                        if (string.IsNullOrWhiteSpace(header) || mapping.ContainsKey(header))
+                            continue;
+
+                        var samples = table.Rows
+                            .Take(50)
+                            .Select(r => colIdx < r.Count ? r[colIdx] : null);
+                        var colName = ColumnNameSanitizer.ToIdentifier(header, usedNames);
+                        var colDef = new ColumnDefinition
+                        {
+                            Name = colName,
+                            DisplayName = ColumnNameSanitizer.ToDisplayName(header, colName),
+                            DataType = ColumnTypeInferrer.InferType(samples)
+                        };
+
+                        effectiveColumns.Add(colDef);
+                        newlyDiscovered.Add(colDef);
+                        mapping[header] = colDef.Name;
                     }
                 }
 
@@ -101,7 +145,7 @@ public sealed class RecordExtractor : IRecordExtractor
                 foreach (var row in table.Rows)
                 {
                     var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-                    foreach (var col in columns)
+                    foreach (var col in effectiveColumns)
                         values[col.Name] = null;
 
                     foreach (var map in mapping)
@@ -114,22 +158,22 @@ public sealed class RecordExtractor : IRecordExtractor
                         }
                     }
 
-                    AddIfNonEmpty(results, values, columns, context.SourceUrl, extractorKind);
+                    AddIfNonEmpty(results, values, effectiveColumns, context.SourceUrl, extractorKind);
                 }
             }
         }
 
         // 2. CSS Selector extraction
-        var selectorCols = columns.Where(c => !string.IsNullOrWhiteSpace(c.Selector)).ToList();
+        var selectorCols = effectiveColumns.Where(c => !string.IsNullOrWhiteSpace(c.Selector)).ToList();
         if (!string.IsNullOrWhiteSpace(document.RawHtml) && selectorCols.Count > 0)
         {
-            ExtractBySelectors(document.RawHtml, columns, selectorCols, context, results);
+            ExtractBySelectors(document.RawHtml, effectiveColumns, selectorCols, context, results);
         }
 
         // 3. JSON-LD extraction
         if (document.JsonLd.Count > 0)
         {
-            ExtractJsonLd(document.JsonLd, columns, context.SourceUrl, results);
+            ExtractJsonLd(document.JsonLd, effectiveColumns, newlyDiscovered, usedNames, autoExpand, context.SourceUrl, results);
         }
 
         // 4. AI Extraction on unstructured content (when no records extracted yet)
@@ -145,29 +189,82 @@ public sealed class RecordExtractor : IRecordExtractor
                     ? sourceText[..MaxAiContentChars]
                     : sourceText;
 
-                var aiResult = await _aiProvider.ExtractRecordsAsync(truncated, columns, aiCtx, ct);
-                if (aiResult.Success)
+                if (effectiveColumns.Count == 0)
                 {
-                    foreach (var rec in aiResult.Records)
+                    var aiAutoResult = await _aiProvider.ExtractAutoSchemaRecordsAsync(truncated, aiCtx, ct);
+                    if (aiAutoResult.Success && aiAutoResult.Records.Count > 0)
                     {
-                        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-                        foreach (var col in columns)
+                        var keyMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        var rawKeys = aiAutoResult.Records
+                            .SelectMany(r => r.Keys)
+                            .Where(k => !string.IsNullOrWhiteSpace(k))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Take(MaxAiAutoColumns)
+                            .ToList();
+
+                        foreach (var rawKey in rawKeys)
                         {
-                            rec.TryGetValue(col.Name, out var v);
-                            values[col.Name] = string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+                            var colName = ColumnNameSanitizer.ToIdentifier(rawKey, usedNames);
+                            var samples = aiAutoResult.Records
+                                .Take(50)
+                                .Select(r => r.TryGetValue(rawKey, out var v) ? v : null);
+                            var colDef = new ColumnDefinition
+                            {
+                                Name = colName,
+                                DisplayName = ColumnNameSanitizer.ToDisplayName(rawKey, colName),
+                                DataType = ColumnTypeInferrer.InferType(samples)
+                            };
+                            effectiveColumns.Add(colDef);
+                            newlyDiscovered.Add(colDef);
+                            keyMap[rawKey] = colDef.Name;
                         }
-                        AddIfNonEmpty(results, values, columns, context.SourceUrl, ExtractorKind.Ai);
+
+                        foreach (var rec in aiAutoResult.Records)
+                        {
+                            var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+                            foreach (var col in effectiveColumns)
+                                values[col.Name] = null;
+
+                            foreach (var kv in rec)
+                            {
+                                if (keyMap.TryGetValue(kv.Key, out var targetCol) && !string.IsNullOrWhiteSpace(kv.Value))
+                                    values[targetCol] = kv.Value.Trim();
+                            }
+
+                            AddIfNonEmpty(results, values, effectiveColumns, context.SourceUrl, ExtractorKind.Ai);
+                        }
+                    }
+                    else if (aiAutoResult.ErrorCode != ErrorCodes.ProviderNotConfigured && !string.IsNullOrWhiteSpace(aiAutoResult.Error))
+                    {
+                        _logger.LogWarning("AI auto-schema extraction failed for {SourceUrl}: {Error}", context.SourceUrl, aiAutoResult.Error);
                     }
                 }
-                else if (aiResult.ErrorCode != ErrorCodes.ProviderNotConfigured && !string.IsNullOrWhiteSpace(aiResult.Error))
+                else
                 {
-                    _logger.LogWarning("AI extraction failed for {SourceUrl}: {Error}", context.SourceUrl, aiResult.Error);
+                    var aiResult = await _aiProvider.ExtractRecordsAsync(truncated, effectiveColumns, aiCtx, ct);
+                    if (aiResult.Success)
+                    {
+                        foreach (var rec in aiResult.Records)
+                        {
+                            var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+                            foreach (var col in effectiveColumns)
+                            {
+                                rec.TryGetValue(col.Name, out var v);
+                                values[col.Name] = string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+                            }
+                            AddIfNonEmpty(results, values, effectiveColumns, context.SourceUrl, ExtractorKind.Ai);
+                        }
+                    }
+                    else if (aiResult.ErrorCode != ErrorCodes.ProviderNotConfigured && !string.IsNullOrWhiteSpace(aiResult.Error))
+                    {
+                        _logger.LogWarning("AI extraction failed for {SourceUrl}: {Error}", context.SourceUrl, aiResult.Error);
+                    }
                 }
             }
         }
 
-        // 5. Non-AI fallback for unstructured text
-        if (results.Count == 0 && !string.IsNullOrWhiteSpace(document.Text))
+        // 5. Non-AI fallback ONLY when user explicitly defined a manual schema with a content/text/body/description column
+        if (results.Count == 0 && columns.Count > 0 && !string.IsNullOrWhiteSpace(document.Text))
         {
             var textCol = columns.FirstOrDefault(c =>
                 c.DataType == ColumnDataType.Text && FallbackTextColumnNames.Contains(c.Name));
@@ -179,12 +276,21 @@ public sealed class RecordExtractor : IRecordExtractor
                     text = text[..MaxFallbackTextChars];
 
                 var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-                foreach (var col in columns)
+                foreach (var col in effectiveColumns)
                     values[col.Name] = null;
                 values[textCol.Name] = text;
 
                 var kind = document.Kind == DocumentKind.Pdf ? ExtractorKind.PdfText : ExtractorKind.Manual;
-                AddIfNonEmpty(results, values, columns, context.SourceUrl, kind);
+                AddIfNonEmpty(results, values, effectiveColumns, context.SourceUrl, kind);
+            }
+        }
+
+        if (newlyDiscovered.Count > 0 && results.Count > 0)
+        {
+            var discoveredCopy = newlyDiscovered.ToList();
+            for (var i = 0; i < results.Count; i++)
+            {
+                results[i] = results[i] with { DiscoveredColumns = discoveredCopy };
             }
         }
 
@@ -248,7 +354,10 @@ public sealed class RecordExtractor : IRecordExtractor
 
     private void ExtractJsonLd(
         List<string> jsonLdBlocks,
-        IReadOnlyList<ColumnDefinition> columns,
+        List<ColumnDefinition> effectiveColumns,
+        List<ColumnDefinition> newlyDiscovered,
+        HashSet<string> usedNames,
+        bool autoExpand,
         string sourceUrl,
         List<ExtractedRecord> results)
     {
@@ -266,12 +375,35 @@ public sealed class RecordExtractor : IRecordExtractor
                         continue;
 
                     var headers = dict.Keys.ToList();
-                    var mapping = SchemaMapper.Map(headers, columns);
+                    var mapping = effectiveColumns.Count > 0
+                        ? SchemaMapper.Map(headers, effectiveColumns)
+                        : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                    if (autoExpand && dict.Count >= 2 && results.Count == 0)
+                    {
+                        foreach (var header in headers)
+                        {
+                            if (effectiveColumns.Count >= MaxAutoColumns || header.StartsWith('@') || mapping.ContainsKey(header))
+                                continue;
+
+                            var colName = ColumnNameSanitizer.ToIdentifier(header, usedNames);
+                            var colDef = new ColumnDefinition
+                            {
+                                Name = colName,
+                                DisplayName = ColumnNameSanitizer.ToDisplayName(header, colName),
+                                DataType = ColumnTypeInferrer.InferType([dict[header]])
+                            };
+                            effectiveColumns.Add(colDef);
+                            newlyDiscovered.Add(colDef);
+                            mapping[header] = colDef.Name;
+                        }
+                    }
+
                     if (mapping.Count == 0)
                         continue;
 
                     var values = new Dictionary<string, string?>(StringComparer.Ordinal);
-                    foreach (var col in columns)
+                    foreach (var col in effectiveColumns)
                         values[col.Name] = null;
 
                     foreach (var map in mapping)
@@ -280,7 +412,7 @@ public sealed class RecordExtractor : IRecordExtractor
                             values[map.Value] = val.Trim();
                     }
 
-                    AddIfNonEmpty(results, values, columns, sourceUrl, ExtractorKind.JsonLd);
+                    AddIfNonEmpty(results, values, effectiveColumns, sourceUrl, ExtractorKind.JsonLd);
                 }
             }
             catch (JsonException)
@@ -299,18 +431,19 @@ public sealed class RecordExtractor : IRecordExtractor
             return;
         }
 
-        if (element.ValueKind == JsonValueKind.Object)
-        {
-            if (element.TryGetProperty("@graph", out var graph) && graph.ValueKind == JsonValueKind.Array)
-            {
-                CollectJsonLdObjects(graph, output);
-                return;
-            }
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
 
-            var flat = new Dictionary<string, string?>(StringComparer.Ordinal);
-            JsonParser.FlattenElement(element, string.Empty, flat);
-            output.Add(flat);
+        if (element.TryGetProperty("@graph", out var graph) && graph.ValueKind == JsonValueKind.Array)
+        {
+            CollectJsonLdObjects(graph, output);
+            return;
         }
+
+        var flat = new Dictionary<string, string?>(StringComparer.Ordinal);
+        JsonParser.FlattenElement(element, string.Empty, flat);
+        if (flat.Count > 0)
+            output.Add(flat);
     }
 
     private static void AddIfNonEmpty(
@@ -320,6 +453,7 @@ public sealed class RecordExtractor : IRecordExtractor
         string sourceUrl,
         ExtractorKind extractorKind)
     {
+        // Only auto-fill source URL when there is actual extracted data (not on empty rows)
         if (RecordData.IsEmptyRecord(values))
             return;
 
@@ -337,9 +471,9 @@ public sealed class RecordExtractor : IRecordExtractor
         }
 
         var coerced = ValueCoercer.CoerceRecord(values, columns);
-        if (RecordData.IsEmptyRecord(coerced))
-            return;
-
-        results.Add(new ExtractedRecord(coerced, extractorKind));
+        if (!RecordData.IsEmptyRecord(coerced))
+        {
+            results.Add(new ExtractedRecord(coerced, extractorKind));
+        }
     }
 }

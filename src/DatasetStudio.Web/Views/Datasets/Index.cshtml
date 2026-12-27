@@ -204,6 +204,12 @@ else
                                 <a href="/Datasets/Details/@ds.ProjectId?tab=grid&openExport=true" class="ds-action-icon text-decoration-none" title="@L["datasets.index.export"]">
                                     <i class="bi bi-download"></i>
                                 </a>
+                                <form method="post" action="/Datasets/Delete/@ds.ProjectId" class="d-inline m-0" data-ds-confirm-delete-dataset="@ds.ProjectName">
+                                    @Html.AntiForgeryToken()
+                                    <button type="submit" class="ds-action-icon text-danger border-0 bg-transparent" title="@L["datasets.delete.button"]" aria-label="@L["datasets.delete.button"]">
+                                        <i class="bi bi-trash3"></i>
+                                    </button>
+                                </form>
                             </div>
                         </td>
                     </tr>
@@ -270,6 +276,12 @@ else
                             <a href="/Datasets/Details/@ds.ProjectId?tab=grid&openExport=true" class="ds-action-icon text-decoration-none" title="@L["datasets.index.export"]">
                                 <i class="bi bi-download"></i>
                             </a>
+                            <form method="post" action="/Datasets/Delete/@ds.ProjectId" class="d-inline m-0" data-ds-confirm-delete-dataset="@ds.ProjectName">
+                                @Html.AntiForgeryToken()
+                                <button type="submit" class="ds-action-icon text-danger border-0 bg-transparent" title="@L["datasets.delete.button"]" aria-label="@L["datasets.delete.button"]">
+                                    <i class="bi bi-trash3"></i>
+                                </button>
+                            </form>
                             <a href="/Datasets/Details/@ds.ProjectId" class="ds-btn-gradient py-1 px-2 text-decoration-none ms-1" style="font-size:0.78rem;border-radius:10px;">
                                 <i class="bi bi-box-arrow-up-right"></i>
                                 <span>@L["datasets.index.inspectGrid"]</span>
@@ -332,6 +344,23 @@ else
                 viewBtns.forEach(btn => btn.addEventListener('click', () => applyView(btn.dataset.dsViewBtn)));
                 searchInput?.addEventListener('input', filterItems);
                 applyView(currentView);
+
+                document.querySelectorAll('form[data-ds-confirm-delete-dataset]').forEach(form => {
+                    form.addEventListener('submit', async e => {
+                        e.preventDefault();
+                        const name = form.dataset.dsConfirmDeleteDataset || '';
+                        const ok = await window.DS.confirm(
+                            @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.delete.confirmTitle"].Value)),
+                            @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.delete.confirmBody"].Value)) + (name ? ` (${name})` : ''),
+                            {
+                                confirmText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["datasets.delete.button"].Value)),
+                                cancelText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["common.cancel"].Value)),
+                                danger: true
+                            }
+                        );
+                        if (ok) form.submit();
+                    });
+                });
             })();
         </script>
     }

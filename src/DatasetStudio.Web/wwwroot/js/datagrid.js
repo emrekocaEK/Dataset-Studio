@@ -245,13 +245,16 @@
     colVisMenu.appendChild(divider);
 
     state.columns.forEach(col => {
+      const rowWrap = document.createElement('div');
+      rowWrap.className = 'dropdown-item rounded-2 d-flex align-items-center justify-content-between gap-2 py-1 px-2';
+
       const wrapper = document.createElement('label');
-      wrapper.className = 'dropdown-item rounded-2 d-flex align-items-center gap-2 py-1 px-2';
+      wrapper.className = 'd-flex align-items-center gap-2 flex-grow-1 min-w-0 m-0';
       wrapper.style.cursor = 'pointer';
 
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.className = 'form-check-input m-0';
+      cb.className = 'form-check-input m-0 flex-shrink-0';
       cb.checked = !state.hiddenColumns.has(col.name);
       cb.addEventListener('change', () => {
         if (cb.checked) {
@@ -265,7 +268,7 @@
       });
 
       const icon = document.createElement('i');
-      icon.className = `bi ${typeIconMap[col.dataType] || 'bi-fonts'} text-muted small`;
+      icon.className = `bi ${typeIconMap[col.dataType] || 'bi-fonts'} text-muted small flex-shrink-0`;
 
       const text = document.createElement('span');
       text.className = 'small text-truncate';
@@ -274,7 +277,41 @@
       wrapper.appendChild(cb);
       wrapper.appendChild(icon);
       wrapper.appendChild(text);
-      colVisMenu.appendChild(wrapper);
+
+      const delColBtn = document.createElement('button');
+      delColBtn.type = 'button';
+      delColBtn.className = 'btn btn-sm p-0 px-1 border-0 bg-transparent text-danger opacity-75';
+      delColBtn.title = t.deleteColumn || 'Delete column';
+      delColBtn.innerHTML = '<i class="bi bi-x-lg" style="font-size:0.72rem;"></i>';
+      delColBtn.addEventListener('click', async ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const confirmed = await window.DS.confirm(
+          t.deleteColumnConfirmTitle || 'Delete column?',
+          `${col.displayName || col.name}`,
+          { confirmText: t.deleteColumn || 'Delete', cancelText: t.cancel || 'Cancel', danger: true }
+        );
+        if (!confirmed) return;
+        try {
+          await window.DS.fetchJson(`/Datasets/DeleteColumn/${projectId}`, {
+            method: 'POST',
+            body: { column: col.name }
+          });
+          state.columns = state.columns.filter(c => c.name !== col.name);
+          state.hiddenColumns.delete(col.name);
+          saveHiddenCols(state.hiddenColumns);
+          renderColVisMenu();
+          renderHeader();
+          loadRecords();
+          window.DS.toast(t.deleteColumnSuccess || 'Column deleted.', 'success');
+        } catch (err) {
+          window.DS.toast(err.message || t.deleteColumnError || 'Failed to delete column.', 'danger');
+        }
+      });
+
+      rowWrap.appendChild(wrapper);
+      rowWrap.appendChild(delColBtn);
+      colVisMenu.appendChild(rowWrap);
     });
   };
 

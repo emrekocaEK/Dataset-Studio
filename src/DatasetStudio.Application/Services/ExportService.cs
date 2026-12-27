@@ -62,6 +62,27 @@ public sealed class ExportService : IExportService
 
         var project = projResult.Value!;
         var columns = await GetColumnsAsync(project, request.VersionId, ct);
+        if (!request.VersionId.HasValue)
+        {
+            var liveCount = await _records.CountAsync(projectId: project.Id, ct: ct);
+            if (liveCount == 0)
+                return Result<ExportDto>.Validation(["Henüz veri kaydı bulunmuyor. Dışa aktarmadan önce veri toplayın veya dosya yükleyin."]);
+
+            if (columns.Count == 0)
+            {
+                var sample = await _records.QueryGridAsync(new RecordGridQuery { ProjectId = project.Id, Page = 1, PageSize = 50 }, ct);
+                var sampleDicts = sample.Items.Select(r => RecordData.Deserialize(r.DataJson)).ToList();
+                var keys = sampleDicts.SelectMany(d => d.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+                columns = keys.Select(k => new ColumnDefinition
+                {
+                    Name = k,
+                    DisplayName = Domain.Rules.ColumnNameSanitizer.ToDisplayName(k, k),
+                    DataType = Processing.ColumnTypeInferrer.InferType(sampleDicts.Select(d => d.TryGetValue(k, out var v) ? v : null))
+                }).ToList();
+            }
+        }
+        if (columns.Count == 0)
+            return Result<ExportDto>.Validation(["Henüz veri kaydı veya şema sütunu bulunmuyor. Önce veri toplayın veya dosya yükleyin."]);
         var exportId = Guid.NewGuid();
         var baseName = ServiceHelpers.SanitizeFileName(project.Name);
         var writeOptions = new ExportWriteOptions(request.IncludeMetadataColumns, baseName);

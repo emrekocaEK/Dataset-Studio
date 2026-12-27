@@ -59,10 +59,11 @@ public sealed class SettingsService : ISettingsService
         if (userResult.IsFailure)
             return Result.Failure(userResult.ErrorCode!, userResult.ErrorMessage!);
 
-        if (string.IsNullOrWhiteSpace(plainKey))
+        var cleaned = plainKey.Trim().Trim('"', '\'');
+        if (string.IsNullOrWhiteSpace(cleaned))
             return Result.Validation(["API key cannot be empty."]);
 
-        await _credentials.SetKeyAsync(userResult.Value, provider, plainKey.Trim(), ct);
+        await _credentials.SetKeyAsync(userResult.Value, provider, cleaned, ct);
         await _audit.LogAsync("settings.api_key_saved", "ProviderCredential", provider.ToString(), details: new { provider = provider.ToString() }, ct: ct);
         return Result.Success();
     }
@@ -143,10 +144,12 @@ public sealed class SettingsService : ISettingsService
         await _settings.SetAsync(KeyDefaultRequestDelayMs, Math.Clamp(defaults.DefaultRequestDelayMs, 0, 60000).ToString(), userId, ct);
         await _settings.SetAsync(KeyDefaultRespectRobotsTxt, defaults.DefaultRespectRobotsTxt.ToString().ToLowerInvariant(), userId, ct);
         await _settings.SetAsync(KeyDefaultUseAiExtraction, defaults.DefaultUseAiExtraction.ToString().ToLowerInvariant(), userId, ct);
-        await _settings.SetAsync(KeyGeminiModel, string.IsNullOrWhiteSpace(defaults.GeminiModel) ? "gemini-3.5-flash-lite" : defaults.GeminiModel.Trim(), userId, ct);
+        var normalizedModel = string.IsNullOrWhiteSpace(defaults.GeminiModel) ? "gemini-3.5-flash-lite" : defaults.GeminiModel.Trim();
+        await _settings.SetAsync(KeyGeminiModel, normalizedModel, userId, ct);
 
         if (_currentUser.IsAdmin)
         {
+            await _settings.SetAsync(KeyGeminiModel, normalizedModel, null, ct);
             await _settings.SetAsync(KeyResumeInterruptedJobs, defaults.ResumeInterruptedJobs.ToString().ToLowerInvariant(), null, ct);
         }
 

@@ -55,7 +55,8 @@ public sealed record SearchHit(
     string Title,
     string Snippet,
     double Score,
-    ProviderKind Provider);
+    ProviderKind Provider,
+    DiscoveryMethod? Method = null);
 
 public sealed record SearchContext(Guid UserId, Guid? ProjectId = null, Guid? JobId = null);
 
@@ -107,6 +108,16 @@ public interface IAiExtractionProvider
         AiExtractionContext context,
         CancellationToken ct = default);
 
+    Task<AiExtractionResult> ExtractAutoSchemaRecordsAsync(
+        string content,
+        AiExtractionContext context,
+        CancellationToken ct = default);
+
+    Task<IReadOnlyList<string>> ExpandDatasetQueriesAsync(
+        string topic,
+        Guid userId,
+        CancellationToken ct = default);
+
     Task<Dictionary<string, string>?> MapHeadersAsync(
         IReadOnlyList<string> sourceHeaders,
         IReadOnlyList<ColumnDefinition> targetColumns,
@@ -146,7 +157,8 @@ public interface IDocumentParser
 
 public sealed record ExtractedRecord(
     Dictionary<string, string?> Values,
-    ExtractorKind ExtractorKind);
+    ExtractorKind ExtractorKind,
+    IReadOnlyList<ColumnDefinition>? DiscoveredColumns = null);
 
 public sealed record ExtractionContext(
     Guid UserId,

@@ -23,6 +23,9 @@ public sealed class RawRecordRepository : IRawRecordRepository
 
     public Task<int> CountByProjectAsync(Guid projectId, CancellationToken ct = default)
         => _db.RawRecords.AsNoTracking().CountAsync(r => r.ProjectId == projectId, ct);
+
+    public Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default)
+        => _db.RawRecords.Where(r => r.ProjectId == projectId).ExecuteDeleteAsync(ct);
 }
 
 public sealed class DatasetRecordRepository : IDatasetRecordRepository
@@ -249,4 +252,20 @@ public sealed class DatasetRecordRepository : IDatasetRecordRepository
     }
 
     public void Update(DatasetRecord record) => _db.DatasetRecords.Update(record);
+
+    public Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default)
+        => _db.DatasetRecords.Where(r => r.ProjectId == projectId).ExecuteDeleteAsync(ct);
+
+    public async Task<int> DropJsonKeyAsync(Guid projectId, string column, CancellationToken ct = default)
+    {
+        if (!DomainValidators.IsValidColumnName(column))
+            return 0;
+
+        return await _db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "DatasetRecords"
+            SET "DataJson" = "DataJson" - {column},
+                "UpdatedAt" = now()
+            WHERE "ProjectId" = {projectId}
+            """, ct);
+    }
 }

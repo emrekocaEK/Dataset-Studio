@@ -50,6 +50,8 @@ public enum DiscoveryMethod
     Tavily,
     Firecrawl,
     GeminiSearch,
+    HuggingFace,
+    GitHub,
     Upload
 }
 
@@ -71,6 +73,7 @@ public enum DocumentKind
     Jsonl,
     Xlsx,
     Pdf,
+    Parquet,
     Text
 }
 
@@ -91,6 +94,7 @@ public enum ExtractorKind
     Jsonl,
     Xlsx,
     PdfText,
+    Parquet,
     Ai,
     Manual
 }

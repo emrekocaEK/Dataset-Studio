@@ -177,5 +177,15 @@
   "datasets.sources.emptyDescription": "Kaynak indirmelerini ve ham içerikleri izlemek için bir araştırma veya içe aktarma işi çalıştırın.",
   "datasets.sources.loadError": "Kaynaklar yüklenemedi.",
   "datasets.sources.loadMore": "Daha fazla yükle",
-  "datasets.sources.showingCount": "{0} kaynak gösteriliyor"
+  "datasets.sources.showingCount": "{0} kaynak gösteriliyor",
+  "datasets.clear.button": "Tabloyu Temizle",
+  "datasets.clear.confirmTitle": "Tüm kayıtlar silinsin ve sütunlar sıfırlansın mı?",
+  "datasets.clear.confirmBody": "Bu veri setindeki tüm işlenmiş ve ham kayıtlar silinecek ve şema otomatik keşif moduna sıfırlanacaktır.",
+  "datasets.clear.success": "{0} kayıt silindi ve tablo şeması sıfırlandı.",
+  "datasets.delete.button": "Tabloyu Sil",
+  "datasets.delete.confirmTitle": "Veri seti ve proje silinsin mi?",
+  "datasets.delete.confirmBody": "Bu işlem projeyi, tüm araştırma işlerini, kaynakları ve kayıtları kalıcı olarak siler.",
+  "datasets.delete.success": "Veri seti ve proje silindi.",
+  "datasets.column.deleteSuccess": "Sütun şemadan ve kayıtlardan silindi.",
+  "datasets.column.deleteError": "Sütun silinemedi."
 }

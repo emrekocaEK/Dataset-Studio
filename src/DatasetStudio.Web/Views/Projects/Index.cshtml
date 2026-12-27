@@ -4,6 +4,7 @@
     var hasFilter = !string.IsNullOrWhiteSpace(Model.Search) || Model.ShowArchived;
     var templates = new (string Key, string Icon, string TitleKey, string DescKey)[]
     {
+        ("auto", "bi-stars", "projects.template.auto", "projects.template.autoDesc"),
         ("products", "bi-bag-check", "projects.template.products", "projects.template.productsDesc"),
         ("articles", "bi-newspaper", "projects.template.articles", "projects.template.articlesDesc"),
         ("companies", "bi-buildings", "projects.template.companies", "projects.template.companiesDesc"),
@@ -184,6 +185,12 @@ else
                             <i class="bi bi-clock me-1"></i>@p.UpdatedAt.ToLocalTime().ToString("g")
                         </span>
                         <div class="d-flex gap-2">
+                            <form asp-action="Delete" asp-route-id="@p.Id" method="post" class="m-0" data-ds-confirm-delete="@p.Name">
+                                @Html.AntiForgeryToken()
+                                <button type="submit" class="ds-btn-soft py-1 px-2 text-danger" style="font-size:0.78rem;" title="@L["projects.action.delete"]" aria-label="@L["projects.action.delete"]">
+                                    <i class="bi bi-trash3"></i>
+                                </button>
+                            </form>
                             <a href="/ResearchJobs/New?projectId=@p.Id" class="ds-btn-soft py-1 px-2 text-decoration-none" style="font-size:0.78rem;">
                                 <i class="bi bi-play-fill"></i><span>@L["projects.action.newResearch"]</span>
                             </a>
@@ -236,7 +243,7 @@ else
                         {
                             var id = $"tpl-{tpl.Key}";
                             <div class="col-12 col-sm-6">
-                                <input type="radio" class="btn-check" name="TemplateKey" id="@id" value="@tpl.Key" @(tpl.Key == "products" ? "checked" : "") />
+                                <input type="radio" class="btn-check" name="TemplateKey" id="@id" value="@tpl.Key" @(tpl.Key == "auto" ? "checked" : "") />
                                 <label class="btn btn-outline-primary w-100 text-start p-3 rounded-3 h-100" for="@id"
                                        style="border-color:var(--ds-border-strong);color:var(--ds-text);">
                                     <div class="d-flex align-items-center gap-2 fw-semibold small mb-1">

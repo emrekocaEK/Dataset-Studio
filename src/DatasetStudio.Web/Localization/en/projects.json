@@ -19,6 +19,8 @@
   "projects.field.topicPlaceholder": "e.g. B2B cloud software pricing",
   "projects.field.template": "Starter Schema Template",
   "projects.field.archived": "Archive this project",
+  "projects.template.auto": "Auto-Discover Columns (Recommended)",
+  "projects.template.autoDesc": "Columns and data types are automatically generated from collected datasets",
   "projects.template.products": "Products",
   "projects.template.productsDesc": "Name, price, currency, rating, category, URL",
   "projects.template.articles": "Articles",

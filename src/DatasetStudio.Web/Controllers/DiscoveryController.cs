@@ -15,7 +15,7 @@ public sealed class DiscoveryController : Controller
     private const long MaxSingleFileBytes = 100L * 1024 * 1024; // 100 MB
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".csv", ".json", ".jsonl", ".xlsx", ".pdf"
+        ".csv", ".json", ".jsonl", ".xlsx", ".pdf", ".parquet"
     };
 
     private readonly IDiscoveryService _discoveryService;
@@ -196,7 +196,7 @@ public sealed class DiscoveryController : Controller
                 form.NewProjectName.Trim(),
                 Description: null,
                 Topic: form.NewProjectTopic?.Trim(),
-                Columns: SchemaTemplates.Get("blank")), ct);
+                Columns: SchemaTemplates.Get("auto")), ct);
 
             if (created.IsFailure || created.Value is null)
             {

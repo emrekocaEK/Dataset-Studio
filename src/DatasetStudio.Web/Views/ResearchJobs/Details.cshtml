@@ -315,6 +315,16 @@ else
                         <i class="bi bi-fast-forward-fill"></i>
                         <span>@L["research.action.continue"]</span>
                     </button>
+                    @if (job.Status != ResearchJobStatus.Running)
+                    {
+                        <form method="post" action="/ResearchJobs/Delete/@job.Id" class="m-0 d-inline" onsubmit="return confirm('@L["research.action.confirmDeleteBody"]');">
+                            @Html.AntiForgeryToken()
+                            <button type="submit" class="ds-btn-soft text-danger" title="@L["research.action.delete"]">
+                                <i class="bi bi-trash3"></i>
+                                <span>@L["research.action.delete"]</span>
+                            </button>
+                        </form>
+                    }
                     <a href="/Datasets/Details/@job.ProjectId" class="ds-btn-gradient text-decoration-none">
                         <i class="bi bi-table"></i>
                         <span>@L["research.action.inspectDataset"]</span>

@@ -171,6 +171,57 @@ public sealed class DatasetsController : Controller
         return JsonOk(new { deletedCount = result.Value });
     }
 
+    [HttpPost("/Datasets/Clear/{id:guid}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Clear(Guid id, [FromForm] bool resetSchema = true, CancellationToken ct = default)
+    {
+        var isAjax = string.Equals(Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
+        var result = await _datasetService.ClearTableAsync(id, resetSchema, ct);
+        if (result.IsFailure)
+        {
+            if (isAjax) return ApiError(result);
+            TempData["Error"] = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value;
+            return RedirectToAction(nameof(Details), new { id });
+        }
+
+        var msg = _localizer["datasets.clear.success", result.Value].Value;
+        if (isAjax) return JsonOk(new { ok = true, deletedCount = result.Value, message = msg });
+        TempData["Success"] = msg;
+        return RedirectToAction(nameof(Details), new { id });
+    }
+
+    [HttpPost("/Datasets/Delete/{id:guid}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct = default)
+    {
+        var isAjax = string.Equals(Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
+        var result = await _projectService.DeleteAsync(id, ct);
+        if (result.IsFailure)
+        {
+            if (isAjax) return ApiError(result);
+            TempData["Error"] = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value;
+            return RedirectToAction(nameof(Index));
+        }
+
+        TempData["Success"] = _localizer["datasets.delete.success"].Value;
+        if (isAjax) return JsonOk(new { ok = true, redirectUrl = "/Datasets" });
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost("/Datasets/DeleteColumn/{id:guid}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteColumn(Guid id, [FromBody] DeleteColumnRequest? request, CancellationToken ct = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Column))
+            return BadRequestJson(_localizer["datasets.column.deleteError"].Value);
+
+        var result = await _datasetService.DeleteColumnAsync(id, request.Column.Trim(), ct);
+        if (result.IsFailure)
+            return ApiError(result);
+
+        return JsonOk(new { ok = true, column = request.Column.Trim(), message = _localizer["datasets.column.deleteSuccess"].Value });
+    }
+
     [HttpGet("/Datasets/Compare/{id:guid}")]
     public async Task<IActionResult> Compare(Guid id, [FromQuery] Guid recordId, CancellationToken ct)
     {

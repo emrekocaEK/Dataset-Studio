@@ -19,6 +19,8 @@
   "projects.field.topicPlaceholder": "örn. B2B bulut yazılım fiyatları",
   "projects.field.template": "Başlangıç Şema Şablonu",
   "projects.field.archived": "Bu projeyi arşivle",
+  "projects.template.auto": "Otomatik Sütun Keşfi (Önerilen)",
+  "projects.template.autoDesc": "Sütunlar ve veri türleri toplanan veri setlerinden otomatik oluşturulur",
   "projects.template.products": "Ürünler",
   "projects.template.productsDesc": "Ad, fiyat, para birimi, puan, kategori, URL",
   "projects.template.articles": "Makaleler",

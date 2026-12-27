@@ -104,5 +104,8 @@
   "research.details.sources.colError": "Hata",
   "research.details.sources.empty": "Bu filtre için henüz kaynak keşfedilmedi.",
   "research.details.sources.refresh": "Yenile",
-  "research.details.sources.showingCount": "{0} kaynak"
+  "research.details.sources.showingCount": "{0} kaynak",
+  "research.action.delete": "Sil",
+  "research.action.confirmDeleteBody": "Bu araştırma işi kalıcı olarak silinsin mi?",
+  "research.action.deletedSuccess": "Araştırma işi silindi."
 }

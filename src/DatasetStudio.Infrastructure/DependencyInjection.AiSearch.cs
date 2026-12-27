@@ -35,11 +35,26 @@ public static partial class DependencyInjection
             MaxAutomaticRedirections = 10
         });
 
+        services.AddHttpClient(HuggingFaceDatasetProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(12);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
+        });
+
+        services.AddHttpClient(GitHubDatasetSearchProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(12);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
+            client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+        });
+
         services.AddScoped<IAiExtractionProvider, GeminiProvider>();
         services.AddScoped<ISearchProvider, TavilySearchProvider>();
         services.AddScoped<ISearchProvider, FirecrawlSearchProvider>();
         services.AddScoped<ISearchProvider, GeminiGroundedSearchProvider>();
         services.AddScoped<IScrapeProvider, FirecrawlScrapeProvider>();
+        services.AddSingleton<HuggingFaceDatasetProvider>();
+        services.AddSingleton<GitHubDatasetSearchProvider>();
         services.AddScoped<ISourceDiscoveryService, SourceDiscoveryService>();
         services.AddScoped<IRecordExtractor, RecordExtractor>();
     }

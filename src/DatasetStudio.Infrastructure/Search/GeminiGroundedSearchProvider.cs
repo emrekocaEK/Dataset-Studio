@@ -44,7 +44,7 @@ public sealed class GeminiGroundedSearchProvider : ISearchProvider
         if (string.IsNullOrWhiteSpace(apiKey))
             return new SearchResult(false, [], Kind, "Gemini API key is not configured.", ErrorCodes.ProviderNotConfigured);
 
-        var model = await GetModelAsync(ct);
+        var model = await GetModelAsync(context.UserId, ct);
         var body = new JsonObject
         {
             ["contents"] = new JsonArray
@@ -153,7 +153,7 @@ public sealed class GeminiGroundedSearchProvider : ISearchProvider
         if (string.IsNullOrWhiteSpace(apiKey))
             return (false, "API key is empty.");
 
-        var model = await GetModelAsync(ct);
+        var model = await GetModelAsync(null, ct);
         var body = new JsonObject
         {
             ["contents"] = new JsonArray
@@ -219,10 +219,17 @@ public sealed class GeminiGroundedSearchProvider : ISearchProvider
         }
     }
 
-    private async Task<string> GetModelAsync(CancellationToken ct)
+    private async Task<string> GetModelAsync(Guid? userId, CancellationToken ct)
     {
         try
         {
+            if (userId.HasValue && userId.Value != Guid.Empty)
+            {
+                var userConfigured = await _settingsStore.GetAsync(GeminiProvider.ModelSettingKey, userId.Value, ct);
+                if (!string.IsNullOrWhiteSpace(userConfigured))
+                    return userConfigured.Trim();
+            }
+
             var configured = await _settingsStore.GetAsync(GeminiProvider.ModelSettingKey, null, ct);
             return string.IsNullOrWhiteSpace(configured) ? GeminiProvider.DefaultModel : configured.Trim();
         }

@@ -13,18 +13,61 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
         ProviderKind.Gemini
     ];
 
+    private static readonly (string TurkishStem, string[] EnglishTerms)[] TrToEnDatasetTerms =
+    [
+        ("meme kanseri", ["breast cancer"]),
+        ("akciğer kanseri", ["lung cancer"]),
+        ("akciger kanseri", ["lung cancer"]),
+        ("kanser", ["breast cancer", "cancer"]),
+        ("diyabet", ["diabetes"]),
+        ("şeker hastal", ["diabetes"]),
+        ("seker hastal", ["diabetes"]),
+        ("kalp", ["heart disease"]),
+        ("inme", ["stroke prediction"]),
+        ("felç", ["stroke prediction"]),
+        ("böbrek", ["kidney disease"]),
+        ("bobrek", ["kidney disease"]),
+        ("hastalık", ["clinical disease"]),
+        ("hastalik", ["clinical disease"]),
+        ("klinik", ["clinical medical"]),
+        ("hasta", ["patient medical"]),
+        ("deprem", ["earthquake"]),
+        ("konut", ["house prices"]),
+        ("kira", ["rent prices"]),
+        ("emlak", ["real estate prices"]),
+        ("araç", ["car prices"]),
+        ("araba", ["car prices"]),
+        ("müşteri", ["customer churn"]),
+        ("musteri", ["customer churn"]),
+        ("kredi", ["credit risk"]),
+        ("finans", ["financial"]),
+        ("film", ["movies"]),
+        ("hava durumu", ["weather"]),
+        ("maaş", ["salary"]),
+        ("maas", ["salary"])
+    ];
+
     private readonly IEnumerable<ISearchProvider> _providers;
     private readonly ICredentialStore _credentialStore;
     private readonly IUrlNormalizer _urlNormalizer;
+    private readonly IAiExtractionProvider _aiProvider;
+    private readonly HuggingFaceDatasetProvider _huggingFace;
+    private readonly GitHubDatasetSearchProvider _gitHub;
 
     public SourceDiscoveryService(
         IEnumerable<ISearchProvider> providers,
         ICredentialStore credentialStore,
-        IUrlNormalizer urlNormalizer)
+        IUrlNormalizer urlNormalizer,
+        IAiExtractionProvider aiProvider,
+        HuggingFaceDatasetProvider huggingFace,
+        GitHubDatasetSearchProvider gitHub)
     {
         _providers = providers;
         _credentialStore = credentialStore;
         _urlNormalizer = urlNormalizer;
+        _aiProvider = aiProvider;
+        _huggingFace = huggingFace;
+        _gitHub = gitHub;
     }
 
     public async Task<DiscoveryResult> DiscoverAsync(
@@ -44,55 +87,118 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
             return new DiscoveryResult(false, [], [], ["Search topic is empty."]);
         }
 
-        var query = BuildQuery(topic, columns);
-        var providerMap = _providers.ToDictionary(p => p.Kind, p => p);
-        var configuredAny = false;
         var targetCount = Math.Max(1, maxResults);
+        var expandedQueries = await BuildExpandedQueriesAsync(topic, context.UserId, ct);
 
-        foreach (var kind in ProviderOrder)
+        // 1. Built-in open tabular dataset sources (Hugging Face + GitHub) — no paid search key required!
+        var hfHits = await _huggingFace.SearchDatasetsAsync(expandedQueries, Math.Min(targetCount, 8), ct);
+        AddUniqueHits(hfHits, hits, seenUrls, targetCount);
+
+        if (hits.Count < targetCount)
         {
-            if (hits.Count >= targetCount)
-                break;
+            var ghHits = await _gitHub.SearchDatasetsAsync(expandedQueries, Math.Min(targetCount - hits.Count, 8), ct);
+            AddUniqueHits(ghHits, hits, seenUrls, targetCount);
+        }
 
-            var key = await _credentialStore.GetKeyAsync(context.UserId, kind, ct);
-            if (string.IsNullOrWhiteSpace(key))
-                continue;
+        // 2. Configured external web search providers (Tavily -> Firecrawl -> Gemini Grounded Search)
+        if (hits.Count < targetCount)
+        {
+            var query = BuildQuery(expandedQueries.FirstOrDefault() ?? topic, columns);
+            var providerMap = _providers.ToDictionary(p => p.Kind, p => p);
 
-            if (!providerMap.TryGetValue(kind, out var provider))
-                continue;
-
-            configuredAny = true;
-            var remaining = targetCount - hits.Count;
-            var searchResult = await provider.SearchAsync(query, remaining, context, ct);
-            if (!searchResult.Success)
+            foreach (var kind in ProviderOrder)
             {
-                if (!string.IsNullOrWhiteSpace(searchResult.Error))
-                    warnings.Add($"{kind}: {searchResult.Error}");
-                continue;
-            }
+                if (hits.Count >= targetCount)
+                    break;
 
-            providersUsed.Add(kind);
-            foreach (var hit in searchResult.Hits)
-            {
-                if (!_urlNormalizer.TryNormalize(hit.Url, out var normalizedUrl, out _))
+                var key = await _credentialStore.GetKeyAsync(context.UserId, kind, ct);
+                if (string.IsNullOrWhiteSpace(key))
                     continue;
 
-                if (seenUrls.Add(normalizedUrl))
+                if (!providerMap.TryGetValue(kind, out var provider))
+                    continue;
+
+                var remaining = targetCount - hits.Count;
+                var searchResult = await provider.SearchAsync(query, remaining, context, ct);
+                if (!searchResult.Success)
                 {
-                    hits.Add(hit with { Url = normalizedUrl });
-                    if (hits.Count >= targetCount)
-                        break;
+                    if (!string.IsNullOrWhiteSpace(searchResult.Error))
+                    {
+                        var isQuota = searchResult.Error.Contains("429", StringComparison.OrdinalIgnoreCase) ||
+                                      searchResult.Error.Contains("Too Many Requests", StringComparison.OrdinalIgnoreCase) ||
+                                      searchResult.Error.Contains("quota", StringComparison.OrdinalIgnoreCase);
+                        if (!(isQuota && hits.Count > 0))
+                        {
+                            warnings.Add($"{kind}: {searchResult.Error}");
+                        }
+                    }
+                    continue;
                 }
+
+                providersUsed.Add(kind);
+                AddUniqueHits(searchResult.Hits, hits, seenUrls, targetCount);
             }
         }
 
-        if (!configuredAny)
+        if (hits.Count == 0 && warnings.Count == 0)
         {
-            warnings.Add("No search provider API key is configured. Configure Tavily, Firecrawl, or Gemini in Settings.");
-            return new DiscoveryResult(false, [], [], warnings);
+            warnings.Add("Bu konu için açık veri seti bulunamadı. Daha genel/İngilizce bir konu yazın, doğrudan CSV/Parquet URL ekleyin veya Ayarlar'dan Tavily/Firecrawl/Gemini anahtarı girin.");
         }
 
         return new DiscoveryResult(hits.Count > 0, hits, providersUsed, warnings);
+    }
+
+    private void AddUniqueHits(IEnumerable<SearchHit> incoming, List<SearchHit> target, HashSet<string> seenUrls, int targetCount)
+    {
+        foreach (var hit in incoming)
+        {
+            if (target.Count >= targetCount)
+                break;
+
+            if (!_urlNormalizer.TryNormalize(hit.Url, out var normalizedUrl, out _))
+                continue;
+
+            if (seenUrls.Add(normalizedUrl))
+            {
+                target.Add(hit with { Url = normalizedUrl });
+            }
+        }
+    }
+
+    private async Task<List<string>> BuildExpandedQueriesAsync(string topic, Guid userId, CancellationToken ct)
+    {
+        var queries = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string? q)
+        {
+            if (string.IsNullOrWhiteSpace(q))
+                return;
+            var cleaned = q.Trim();
+            if (seen.Add(cleaned))
+                queries.Add(cleaned);
+        }
+
+        // 1. Gemini AI query expansion (uses standard generateContent, works on free tier!)
+        var aiQueries = await _aiProvider.ExpandDatasetQueriesAsync(topic, userId, ct);
+        foreach (var q in aiQueries)
+            Add(q);
+
+        // 2. Built-in Turkish -> English dataset dictionary fallback
+        var lowerTopic = topic.ToLower(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));
+        foreach (var (stem, englishTerms) in TrToEnDatasetTerms)
+        {
+            if (lowerTopic.Contains(stem, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var term in englishTerms)
+                    Add(term);
+            }
+        }
+
+        // 3. Always include the original topic
+        Add(topic);
+
+        return queries;
     }
 
     private static string BuildQuery(string topic, IReadOnlyList<ColumnDefinition>? columns)

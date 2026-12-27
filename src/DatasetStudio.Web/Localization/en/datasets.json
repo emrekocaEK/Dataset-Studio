@@ -177,5 +177,15 @@
   "datasets.sources.emptyDescription": "Run a research or import job to track source fetches and raw payloads here.",
   "datasets.sources.loadError": "Failed to load sources.",
   "datasets.sources.loadMore": "Load more",
-  "datasets.sources.showingCount": "Showing {0} source(s)"
+  "datasets.sources.showingCount": "Showing {0} source(s)",
+  "datasets.clear.button": "Clear Table",
+  "datasets.clear.confirmTitle": "Clear all records and reset columns?",
+  "datasets.clear.confirmBody": "All processed and raw records in this dataset will be deleted and the schema will reset to automatic discovery mode.",
+  "datasets.clear.success": "Cleared {0} record(s) and reset table schema.",
+  "datasets.delete.button": "Delete Dataset",
+  "datasets.delete.confirmTitle": "Delete dataset and project?",
+  "datasets.delete.confirmBody": "This permanently deletes the project, all research jobs, sources, and records.",
+  "datasets.delete.success": "Dataset and project deleted.",
+  "datasets.column.deleteSuccess": "Column deleted from schema and records.",
+  "datasets.column.deleteError": "Failed to delete column."
 }

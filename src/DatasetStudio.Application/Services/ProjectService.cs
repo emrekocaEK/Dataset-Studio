@@ -199,6 +199,15 @@ public sealed class ProjectService : IProjectService
 
         var project = projResult.Value!;
         var name = project.Name;
+
+        // Delete ResearchJobs FIRST so FK_ResearchJobs_DatasetSchemas_SchemaId (RESTRICT) never blocks project deletion.
+        var projectJobs = await _jobs.ListAsync(null, projectId, limit: 1000, ct: ct);
+        foreach (var j in projectJobs.Where(x => x.Status == Domain.Enums.ResearchJobStatus.Running))
+        {
+            await _jobs.RequestActionAsync(j.Id, Domain.Enums.RequestedAction.Stop, ct);
+        }
+        await _jobs.DeleteByProjectAsync(projectId, ct);
+
         _projects.Remove(project);
         await _uow.SaveChangesAsync(ct);
 

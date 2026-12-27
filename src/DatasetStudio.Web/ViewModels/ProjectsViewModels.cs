@@ -27,7 +27,7 @@ public sealed class CreateProjectFormModel
     [MaxLength(500)]
     public string? Topic { get; set; }
 
-    public string TemplateKey { get; set; } = "products";
+    public string TemplateKey { get; set; } = "auto";
 }
 
 public sealed class EditProjectFormModel
@@ -65,12 +65,13 @@ public sealed class UpdateSchemaRequestModel
 
 public static class SchemaTemplates
 {
-    public static readonly IReadOnlyList<string> Keys = ["products", "articles", "companies", "jobs", "blank"];
+    public static readonly IReadOnlyList<string> Keys = ["auto", "products", "articles", "companies", "jobs", "blank"];
 
     public static List<ColumnDefinition> Get(string? templateKey)
     {
         return (templateKey?.Trim().ToLowerInvariant()) switch
         {
+            "auto" => [],
             "products" =>
             [
                 new() { Name = "name", DisplayName = "Product Name", DataType = ColumnDataType.Text, Required = true, Description = "Full product title or model name" },

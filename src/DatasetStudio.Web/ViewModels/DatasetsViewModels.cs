@@ -54,3 +54,8 @@ public sealed class CreateVersionRequest
 {
     public string? Note { get; set; }
 }
+
+public sealed class DeleteColumnRequest
+{
+    public string Column { get; set; } = string.Empty;
+}

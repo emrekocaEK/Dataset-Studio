@@ -26,6 +26,7 @@ public interface IResearchJobService
     Task<Result> StopAsync(Guid jobId, CancellationToken ct = default);
     Task<Result> RetryFailedAsync(Guid jobId, CancellationToken ct = default);
     Task<Result> ContinueAsync(Guid jobId, CancellationToken ct = default);
+    Task<Result> DeleteAsync(Guid jobId, CancellationToken ct = default);
     Task<Result<JobProgressDto>> GetProgressAsync(Guid jobId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<JobEventDto>>> ListEventsAsync(Guid jobId, DateTimeOffset? after = null, int limit = 200, CancellationToken ct = default);
     Task<Result<IReadOnlyList<SourceItemDto>>> ListSourcesAsync(Guid jobId, SourceStatus? status = null, int page = 1, int pageSize = 100, CancellationToken ct = default);
@@ -49,6 +50,8 @@ public interface IDatasetService
     Task<Result<DatasetRecordRowDto>> UpdateCellAsync(Guid projectId, Guid recordId, string column, string? value, CancellationToken ct = default);
     Task<Result<DatasetRecordRowDto>> AddRowAsync(Guid projectId, Dictionary<string, string?> values, CancellationToken ct = default);
     Task<Result<int>> BulkDeleteAsync(Guid projectId, IReadOnlyCollection<Guid> recordIds, CancellationToken ct = default);
+    Task<Result<int>> ClearTableAsync(Guid projectId, bool resetSchema = true, CancellationToken ct = default);
+    Task<Result> DeleteColumnAsync(Guid projectId, string column, CancellationToken ct = default);
     Task<Result<RecordCompareDto>> CompareWithRawAsync(Guid projectId, Guid recordId, CancellationToken ct = default);
     Task<Result<(Stream Stream, string FileName, string ContentType)>> DownloadFilteredCsvAsync(RecordGridQuery query, CancellationToken ct = default);
     Task<Result<IReadOnlyList<SourceItemDto>>> ListSourcesAsync(Guid projectId, int page = 1, int pageSize = 100, CancellationToken ct = default);

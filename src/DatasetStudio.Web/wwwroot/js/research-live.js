@@ -7,9 +7,9 @@
   const JOB_STATUS_NAMES = ['Queued', 'Running', 'Paused', 'Stopped', 'Completed', 'Failed'];
   const REQUESTED_ACTION_NAMES = ['None', 'Pause', 'Stop'];
   const EVENT_LEVEL_NAMES = ['Info', 'Success', 'Warning', 'Error'];
-  const DISCOVERY_METHOD_NAMES = ['UserInput', 'Crawl', 'Tavily', 'Firecrawl', 'GeminiSearch', 'Upload'];
+  const DISCOVERY_METHOD_NAMES = ['UserInput', 'Crawl', 'Tavily', 'Firecrawl', 'GeminiSearch', 'HuggingFace', 'GitHub', 'Upload'];
   const SOURCE_STATUS_NAMES = ['Pending', 'Fetching', 'Done', 'Failed', 'Skipped'];
-  const DOCUMENT_KIND_NAMES = ['Unknown', 'Html', 'Csv', 'Json', 'Jsonl', 'Xlsx', 'Pdf', 'Text'];
+  const DOCUMENT_KIND_NAMES = ['Unknown', 'Html', 'Csv', 'Json', 'Jsonl', 'Xlsx', 'Pdf', 'Parquet', 'Text'];
 
   const POLL_INTERVAL_MS = 5000;
   const MAX_CHART_POINTS = 60;

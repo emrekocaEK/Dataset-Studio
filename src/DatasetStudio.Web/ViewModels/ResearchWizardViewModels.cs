@@ -23,7 +23,9 @@ public sealed class ResearchWizardViewModel
     [MaxLength(1000)]
     public string? Topic { get; set; }
 
-    // Schema columns (serialized JSON array of ColumnDefinition)
+    // Schema columns (auto-discovery or manual JSON array of ColumnDefinition)
+    public string SchemaMode { get; set; } = "auto"; // "auto" | "custom"
+    public bool QuickAutoLaunch { get; set; }
     public string ColumnsJson { get; set; } = "[]";
     public bool SaveSchemaChanges { get; set; } = true;
 
@@ -55,7 +57,8 @@ public sealed class ResearchWizardViewModel
         DocumentKind.Json,
         DocumentKind.Jsonl,
         DocumentKind.Xlsx,
-        DocumentKind.Pdf
+        DocumentKind.Pdf,
+        DocumentKind.Parquet
     ];
 
     public bool UseAiExtraction { get; set; } = true;

@@ -47,6 +47,7 @@ public static partial class DependencyInjection
         services.AddSingleton<IDocumentParser, JsonlParser>();
         services.AddSingleton<IDocumentParser, XlsxParser>();
         services.AddSingleton<IDocumentParser, PdfParser>();
+        services.AddSingleton<IDocumentParser, ParquetParser>();
 
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.AddScoped<ICredentialStore, CredentialStore>();

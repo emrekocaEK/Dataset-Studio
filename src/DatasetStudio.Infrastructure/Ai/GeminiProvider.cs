@@ -53,7 +53,7 @@ public sealed class GeminiProvider : IAiExtractionProvider
         if (string.IsNullOrWhiteSpace(apiKey))
             return new AiExtractionResult(false, [], 0, 0, "Gemini API key is not configured.", ErrorCodes.ProviderNotConfigured);
 
-        var model = await GetModelAsync(ct);
+        var model = await GetModelAsync(context.UserId, ct);
         var truncated = content.Length > MaxContentLength ? content[..MaxContentLength] : content;
 
         var properties = new JsonObject();
@@ -175,6 +175,165 @@ public sealed class GeminiProvider : IAiExtractionProvider
         }
     }
 
+    public async Task<AiExtractionResult> ExtractAutoSchemaRecordsAsync(
+        string content,
+        AiExtractionContext context,
+        CancellationToken ct = default)
+    {
+        var apiKey = await _credentialStore.GetKeyAsync(context.UserId, ProviderKind.Gemini, ct);
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return new AiExtractionResult(false, [], 0, 0, "Gemini API key is not configured.", ErrorCodes.ProviderNotConfigured);
+
+        if (string.IsNullOrWhiteSpace(content))
+            return new AiExtractionResult(true, [], 0, 0, null);
+
+        var model = await GetModelAsync(context.UserId, ct);
+        var truncated = content.Length > MaxContentLength ? content[..MaxContentLength] : content;
+
+        var promptSb = new StringBuilder();
+        promptSb.AppendLine("You are a data extraction engine. Extract factual, tabular structured records relevant to the topic from the source content below.");
+        promptSb.AppendLine("Automatically choose clean, consistent lowercase snake_case attribute names (max 20 columns).");
+        if (!string.IsNullOrWhiteSpace(context.Topic))
+            promptSb.AppendLine($"Topic: {context.Topic}");
+        if (!string.IsNullOrWhiteSpace(context.SourceUrl))
+            promptSb.AppendLine($"Source URL: {context.SourceUrl}");
+        promptSb.AppendLine("Rules:");
+        promptSb.AppendLine("- Return a JSON array of flat JSON objects: [{\"field_a\": \"value\", \"field_b\": \"value\"}].");
+        promptSb.AppendLine("- Values must be strings, numbers, booleans, or null. Do not nest objects.");
+        promptSb.AppendLine("- Return ONLY factual values explicitly present in the content.");
+        promptSb.AppendLine("- If the page contains NO real data records (e.g. login page, homepage marketing, navigation menu, cookie banner), return [].");
+        promptSb.AppendLine();
+        promptSb.AppendLine("Source Content:");
+        promptSb.Append(truncated);
+
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["parts"] = new JsonArray
+                    {
+                        new JsonObject { ["text"] = promptSb.ToString() }
+                    }
+                }
+            },
+            ["generationConfig"] = new JsonObject
+            {
+                ["responseMimeType"] = "application/json",
+                ["temperature"] = 0.1
+            }
+        };
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var (ok, text, inputTokens, outputTokens, error) = await CallGenerateContentAsync(
+                _httpClientFactory, HttpClientName, model, apiKey, body, ct);
+            sw.Stop();
+
+            await LogApiUsageAsync(
+                _scopeFactory, ProviderKind.Gemini, "ExtractAutoSchema",
+                context.UserId, context.ProjectId, context.JobId,
+                inputTokens, outputTokens, 0m, ok, (int)sw.ElapsedMilliseconds, error, _logger);
+
+            if (!ok || string.IsNullOrWhiteSpace(text))
+                return new AiExtractionResult(false, [], inputTokens, outputTokens, error ?? "Empty response from Gemini.", ErrorCodes.ExternalError);
+
+            var records = ParseDynamicRecordsJson(text);
+            return new AiExtractionResult(true, records, inputTokens, outputTokens, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            var safeError = SanitizeError(ex.Message, apiKey);
+            await LogApiUsageAsync(
+                _scopeFactory, ProviderKind.Gemini, "ExtractAutoSchema",
+                context.UserId, context.ProjectId, context.JobId,
+                0, 0, 0m, false, (int)sw.ElapsedMilliseconds, safeError, _logger);
+            return new AiExtractionResult(false, [], 0, 0, safeError, ErrorCodes.ExternalError);
+        }
+    }
+
+    public async Task<IReadOnlyList<string>> ExpandDatasetQueriesAsync(
+        string topic,
+        Guid userId,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(topic))
+            return [];
+
+        var apiKey = await _credentialStore.GetKeyAsync(userId, ProviderKind.Gemini, ct);
+        if (string.IsNullOrWhiteSpace(apiKey))
+            return [];
+
+        var model = await GetModelAsync(userId, ct);
+        var prompt = $"Given the dataset research topic \"{topic.Trim()}\", return a JSON array of 3 to 4 short English search phrases (2-3 words each) ideal for finding open tabular CSV/Parquet datasets on Hugging Face and GitHub. Example: for \"Kanser verilerinin toplanması\" return [\"breast cancer\", \"lung cancer\", \"cancer clinical\", \"oncology dataset\"]. Return ONLY the JSON array of strings.";
+
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["parts"] = new JsonArray
+                    {
+                        new JsonObject { ["text"] = prompt }
+                    }
+                }
+            },
+            ["generationConfig"] = new JsonObject
+            {
+                ["responseMimeType"] = "application/json",
+                ["temperature"] = 0.1
+            }
+        };
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+        var sw = Stopwatch.StartNew();
+
+        try
+        {
+            var (ok, text, inputTokens, outputTokens, error) = await CallGenerateContentAsync(
+                _httpClientFactory, HttpClientName, model, apiKey, body, timeoutCts.Token);
+            sw.Stop();
+
+            await LogApiUsageAsync(
+                _scopeFactory, ProviderKind.Gemini, "ExpandQueries",
+                userId, null, null, inputTokens, outputTokens, 0m, ok, (int)sw.ElapsedMilliseconds, error, _logger);
+
+            if (!ok || string.IsNullOrWhiteSpace(text))
+                return [];
+
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                return [];
+
+            return doc.RootElement.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()?.Trim())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(4)
+                .ToList();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "ExpandDatasetQueriesAsync failed for topic '{Topic}'.", topic);
+            return [];
+        }
+    }
+
     public async Task<Dictionary<string, string>?> MapHeadersAsync(
         IReadOnlyList<string> sourceHeaders,
         IReadOnlyList<ColumnDefinition> targetColumns,
@@ -188,7 +347,7 @@ public sealed class GeminiProvider : IAiExtractionProvider
         if (string.IsNullOrWhiteSpace(apiKey))
             return null;
 
-        var model = await GetModelAsync(ct);
+        var model = await GetModelAsync(context.UserId, ct);
 
         var promptSb = new StringBuilder();
         promptSb.AppendLine("Map each source table header to the best matching target schema column name.");
@@ -322,7 +481,7 @@ public sealed class GeminiProvider : IAiExtractionProvider
         if (string.IsNullOrWhiteSpace(apiKey))
             return (false, "API key is empty.");
 
-        var model = await GetModelAsync(ct);
+        var model = await GetModelAsync(null, ct);
         var body = new JsonObject
         {
             ["contents"] = new JsonArray
@@ -353,17 +512,57 @@ public sealed class GeminiProvider : IAiExtractionProvider
         }
     }
 
-    private async Task<string> GetModelAsync(CancellationToken ct)
+    private async Task<string> GetModelAsync(Guid? userId, CancellationToken ct)
     {
         try
         {
-            var configured = await _settingsStore.GetAsync(ModelSettingKey, null, ct);
-            return string.IsNullOrWhiteSpace(configured) ? DefaultModel : configured.Trim();
+            if (userId.HasValue && userId.Value != Guid.Empty)
+            {
+                var userConfigured = await _settingsStore.GetAsync(ModelSettingKey, userId.Value, ct);
+                if (!string.IsNullOrWhiteSpace(userConfigured))
+                    return userConfigured.Trim();
+            }
+
+            var globalConfigured = await _settingsStore.GetAsync(ModelSettingKey, null, ct);
+            return string.IsNullOrWhiteSpace(globalConfigured) ? DefaultModel : globalConfigured.Trim();
         }
         catch
         {
             return DefaultModel;
         }
+    }
+
+    private static List<Dictionary<string, string?>> ParseDynamicRecordsJson(string jsonText)
+    {
+        var result = new List<Dictionary<string, string?>>();
+        using var doc = JsonDocument.Parse(jsonText);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            return result;
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                continue;
+
+            var dict = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var prop in item.EnumerateObject())
+            {
+                dict[prop.Name] = prop.Value.ValueKind switch
+                {
+                    JsonValueKind.Null or JsonValueKind.Undefined => null,
+                    JsonValueKind.String => prop.Value.GetString(),
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    JsonValueKind.Number => prop.Value.GetRawText(),
+                    _ => prop.Value.GetRawText()
+                };
+            }
+
+            if (!RecordData.IsEmptyRecord(dict))
+                result.Add(dict);
+        }
+
+        return result;
     }
 
     private static List<Dictionary<string, string?>> ParseRecordsJson(string jsonText, IReadOnlyList<ColumnDefinition> columns)

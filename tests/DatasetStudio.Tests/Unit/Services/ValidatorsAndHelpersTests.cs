@@ -59,12 +59,16 @@ public sealed class ValidatorsAndHelpersTests
     }
 
     [Fact]
-    public void CreateProjectValidator_RejectsEmptyColumns()
+    public void CreateProjectValidator_AllowsEmptyColumnsForAutoSchema_AndRejectsInvalidColumnName()
     {
         var validator = new CreateProjectRequestValidator();
-        var req = new CreateProjectRequest("No Cols", null, null, []);
-        var result = validator.Validate(req);
-        Assert.False(result.IsValid);
+        var autoReq = new CreateProjectRequest("Auto Schema Project", null, null, []);
+        var autoResult = validator.Validate(autoReq);
+        Assert.True(autoResult.IsValid);
+
+        var badColReq = new CreateProjectRequest("Bad Col Project", null, null, [new ColumnDefinition { Name = "1bad-col" }]);
+        var badColResult = validator.Validate(badColReq);
+        Assert.False(badColResult.IsValid);
     }
 
     [Fact]

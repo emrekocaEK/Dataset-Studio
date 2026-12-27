@@ -52,12 +52,29 @@ public sealed class QualityService : IQualityService
         var columns = schema?.GetColumns() ?? [];
 
         var all = await _records.ListAllByProjectAsync(projectId, ct: ct);
+        if (all.Count == 0)
+            return Result<QualityReportDto>.Validation(["Henüz veri kaydı bulunmuyor. Önce veri toplayın veya dosya yükleyin."]);
+
         var input = all.Select(r => new ProcessingRecord
         {
             Id = r.Id,
             Values = RecordData.Deserialize(r.DataJson),
             ContentHash = r.ContentHash
         }).ToList();
+
+        if (columns.Count == 0)
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var derivedKeys = input.SelectMany(r => r.Values.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(100);
+            columns = derivedKeys.Select(k => new ColumnDefinition
+            {
+                Name = k,
+                DisplayName = Domain.Rules.ColumnNameSanitizer.ToDisplayName(k, k),
+                DataType = ColumnTypeInferrer.InferType(input.Take(50).Select(r => r.Values.TryGetValue(k, out var v) ? v : null))
+            }).ToList();
+            if (columns.Count == 0)
+                return Result<QualityReportDto>.Validation(["Henüz veri kaydı veya şema sütunu bulunmuyor. Önce veri toplayın veya dosya yükleyin."]);
+        }
 
         var dto = QualityAnalyzer.Analyze(input, columns, matrixRows: 100);
         var now = _clock.UtcNow;
