@@ -1,0 +1,423 @@
+@using System.Text.Json
+@model SettingsIndexViewModel
+@{
+    ViewData["Title"] = L["settings.title"].Value;
+    var currentCulture = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
+    if (currentCulture != "en") currentCulture = "tr";
+    var returnUrl = Context.Request.Path + Context.Request.QueryString;
+
+    var statusMap = Model.Providers.ToDictionary(p => p.Provider);
+    var presetModels = new[] { "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash" };
+    var isCustomModel = !presetModels.Contains(Model.Defaults.GeminiModel, StringComparer.OrdinalIgnoreCase);
+
+    var providerCards = new[]
+    {
+        (Kind: ProviderKind.Gemini, Name: L["settings.integrations.gemini.name"].Value, Desc: L["settings.integrations.gemini.desc"].Value, Icon: "bi-stars", Grad: "linear-gradient(135deg,#3b82f6 0%,#8b5cf6 100%)"),
+        (Kind: ProviderKind.Tavily, Name: L["settings.integrations.tavily.name"].Value, Desc: L["settings.integrations.tavily.desc"].Value, Icon: "bi-search", Grad: "linear-gradient(135deg,#06b6d4 0%,#2563eb 100%)"),
+        (Kind: ProviderKind.Firecrawl, Name: L["settings.integrations.firecrawl.name"].Value, Desc: L["settings.integrations.firecrawl.desc"].Value, Icon: "bi-fire", Grad: "linear-gradient(135deg,#f59e0b 0%,#ef4444 100%)")
+    };
+
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    var usageChartJson = JsonSerializer.Serialize(new
+    {
+        labels = new[] { "Gemini AI", "Tavily", "Firecrawl" },
+        values = new[]
+        {
+            Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Gemini)?.CallCount ?? 0,
+            Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Tavily)?.CallCount ?? 0,
+            Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Firecrawl)?.CallCount ?? 0
+        },
+        callsLabel = L["history.api.calls"].Value
+    }, jsonOptions);
+
+    var i18nJson = JsonSerializer.Serialize(new
+    {
+        connected = L["settings.status.connected"].Value,
+        envFallback = L["settings.status.envFallback"].Value,
+        notConfigured = L["settings.status.notConfigured"].Value,
+        modalTitle = L["settings.provider.modalTitle"].Value,
+        testSuccess = L["settings.provider.testSuccess"].Value,
+        testFailed = L["settings.provider.testFailed"].Value,
+        savedToast = L["settings.provider.savedToast"].Value,
+        removedToast = L["settings.provider.removedToast"].Value,
+        removeConfirmTitle = L["settings.provider.removeConfirmTitle"].Value,
+        removeConfirmBody = L["settings.provider.removeConfirmBody"].Value,
+        remove = L["settings.provider.remove"].Value,
+        cancel = L["common.cancel"].Value,
+        emptyKey = L["settings.provider.emptyKey"].Value,
+        updatedAt = L["settings.provider.updatedAt"].Value,
+        defaultsSaved = L["settings.defaults.savedToast"].Value,
+        themeSaved = L["settings.appearance.themeSaved"].Value,
+        copied = L["settings.db.copied"].Value,
+        requestFailed = L["settings.error.requestFailed"].Value
+    }, jsonOptions);
+}
+
+@section Styles {
+<style>
+    .ds-integration-card {
+        background: var(--ds-surface);
+        border: 1px solid var(--ds-border);
+        border-radius: var(--ds-radius-lg);
+        padding: 1.4rem;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        transition: transform var(--ds-transition), box-shadow var(--ds-transition), border-color var(--ds-transition);
+    }
+    .ds-integration-card:hover {
+        transform: translateY(-2px);
+        box-shadow: var(--ds-shadow-md);
+        border-color: var(--ds-border-strong);
+    }
+    .ds-integration-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: 14px;
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.4rem;
+        box-shadow: var(--ds-shadow-sm);
+        flex-shrink: 0;
+    }
+    .ds-key-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.25rem 0.65rem;
+        border-radius: 8px;
+        background: var(--ds-surface-subtle);
+        border: 1px solid var(--ds-border);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.8rem;
+        color: var(--ds-text-secondary);
+    }
+</style>
+}
+
+@await Html.PartialAsync("_PageHeader", (L["settings.title"].Value, (string?)L["settings.subtitle"].Value, (string?)null, (string?)null, (string?)null))
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <div class="alert d-flex align-items-center gap-2 mb-4" style="background:rgba(239,68,68,0.12);border:1px solid rgba(239,68,68,0.28);color:var(--ds-text);border-radius:14px;">
+        <i class="bi bi-exclamation-triangle-fill text-danger"></i>
+        <span class="small">@Model.ErrorMessage</span>
+    </div>
+}
+
+<!-- INTEGRATIONS GRID (Flowly-inspired) -->
+<section class="mb-4">
+    <div class="mb-3">
+        <h5 class="fw-bold mb-1">@L["settings.integrations.heading"]</h5>
+        <p class="text-muted small mb-0">@L["settings.integrations.subtitle"]</p>
+    </div>
+
+    <div class="row g-3">
+        @foreach (var card in providerCards)
+        {
+            statusMap.TryGetValue(card.Kind, out var st);
+            var source = st?.Source ?? "None";
+            var isDb = string.Equals(source, "Database", StringComparison.OrdinalIgnoreCase);
+            var isEnv = string.Equals(source, "Environment", StringComparison.OrdinalIgnoreCase);
+            var statusClass = isDb ? "ds-badge-emerald" : isEnv ? "ds-badge-cyan" : "ds-badge-slate";
+            var statusLabel = isDb
+                ? L["settings.status.connected"].Value
+                : isEnv
+                    ? L["settings.status.envFallback"].Value
+                    : L["settings.status.notConfigured"].Value;
+            var keyMask = st?.MaskedKey;
+            var updated = st?.UpdatedAt;
+
+            <div class="col-12 col-lg-4">
+                <div class="ds-integration-card" data-provider-card="@card.Kind" data-provider-name="@card.Name">
+                    <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+                        <div class="d-flex align-items-center gap-3">
+                            <span class="ds-integration-icon" style="background:@card.Grad;">
+                                <i class="bi @card.Icon"></i>
+                            </span>
+                            <div>
+                                <div class="fw-bold fs-6">@card.Name</div>
+                                <span class="ds-badge @statusClass mt-1" data-status-badge>
+                                    <span class="ds-dot @(isDb ? "ds-dot-pulse" : "")"></span>
+                                    <span data-status-text>@statusLabel</span>
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <p class="text-muted small mb-3 flex-grow-1">@card.Desc</p>
+
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" style="min-height:28px;">
+                        <span class="ds-key-pill @(string.IsNullOrWhiteSpace(keyMask) ? "d-none" : "")" data-key-mask>
+                            <i class="bi bi-key"></i>
+                            <span data-key-mask-text>@keyMask</span>
+                        </span>
+                        <span class="small text-muted @(updated.HasValue ? "" : "d-none")" data-updated-at>
+                            @(updated.HasValue ? string.Format(CultureInfo.CurrentCulture, L["settings.provider.updatedAt"].Value, updated.Value.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)) : "")
+                        </span>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center gap-2 pt-3 border-top" style="border-color:var(--ds-border)!important;">
+                        <button type="button" class="ds-btn-gradient btn-sm py-1 px-3 flex-grow-1"
+                                data-action="configure" data-provider="@card.Kind" data-provider-name="@card.Name">
+                            <i class="bi bi-sliders"></i>
+                            <span>@L["settings.provider.configure"]</span>
+                        </button>
+                        <button type="button" class="ds-btn-soft btn-sm py-1 px-3"
+                                data-action="test" data-provider="@card.Kind" data-provider-name="@card.Name"
+                                @(!(st?.IsConfigured ?? false) ? "disabled" : "")>
+                            <i class="bi bi-plug"></i>
+                            <span>@L["settings.provider.test"]</span>
+                        </button>
+                        <button type="button" class="ds-btn-soft btn-sm py-1 px-2 text-danger @(isDb ? "" : "d-none")"
+                                data-action="remove" data-provider="@card.Kind" data-provider-name="@card.Name"
+                                title="@L["settings.provider.remove"]">
+                            <i class="bi bi-trash3"></i>
+                        </button>
+                    </div>
+                    <div class="mt-2 small d-none" data-test-result></div>
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+<!-- RESEARCH DEFAULTS + SIDEBAR CARDS -->
+<div class="row g-3">
+    <!-- Research Defaults -->
+    <div class="col-12 col-xl-7">
+        <div class="ds-card h-100">
+            <div class="mb-3">
+                <h5 class="fw-bold mb-1">@L["settings.defaults.heading"]</h5>
+                <p class="text-muted small mb-0">@L["settings.defaults.subtitle"]</p>
+            </div>
+
+            <form id="researchDefaultsForm" class="row g-3">
+                <div class="col-md-6">
+                    <label for="defGeminiModelSelect" class="form-label">@L["settings.defaults.geminiModel"]</label>
+                    <select class="form-select" id="defGeminiModelSelect">
+                        @foreach (var m in presetModels)
+                        {
+                            <option value="@m" selected="@string.Equals(m, Model.Defaults.GeminiModel, StringComparison.OrdinalIgnoreCase)">@m</option>
+                        }
+                        <option value="__custom__" selected="@isCustomModel">Custom…</option>
+                    </select>
+                </div>
+                <div class="col-md-6 @(isCustomModel ? "" : "d-none")" id="defCustomModelWrap">
+                    <label for="defCustomModelInput" class="form-label">@L["settings.defaults.customModel"]</label>
+                    <input type="text" class="form-control" id="defCustomModelInput" value="@(isCustomModel ? Model.Defaults.GeminiModel : "")" placeholder="gemini-2.5-flash" />
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <label for="defMaxSources" class="form-label">@L["settings.defaults.maxSources"]</label>
+                    <input type="number" class="form-control" id="defMaxSources" min="1" max="5000" value="@Model.Defaults.DefaultMaxSources" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label for="defMaxDepth" class="form-label">@L["settings.defaults.maxDepth"]</label>
+                    <input type="number" class="form-control" id="defMaxDepth" min="0" max="5" value="@Model.Defaults.DefaultMaxDepth" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label for="defParallelism" class="form-label">@L["settings.defaults.parallelism"]</label>
+                    <input type="number" class="form-control" id="defParallelism" min="1" max="16" value="@Model.Defaults.DefaultParallelism" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label for="defDelayMs" class="form-label">@L["settings.defaults.delayMs"]</label>
+                    <input type="number" class="form-control" id="defDelayMs" min="0" max="60000" value="@Model.Defaults.DefaultRequestDelayMs" />
+                </div>
+
+                <div class="col-12">
+                    <div class="d-flex flex-column gap-2 pt-2">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="defRespectRobots" checked="@Model.Defaults.DefaultRespectRobotsTxt" />
+                            <label class="form-check-label small fw-medium" for="defRespectRobots">@L["settings.defaults.respectRobots"]</label>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="defUseAi" checked="@Model.Defaults.DefaultUseAiExtraction" />
+                            <label class="form-check-label small fw-medium" for="defUseAi">@L["settings.defaults.useAi"]</label>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="defResumeJobs"
+                                   checked="@Model.Defaults.ResumeInterruptedJobs"
+                                   disabled="@(!Model.IsAdmin)" />
+                            <label class="form-check-label small fw-medium" for="defResumeJobs">
+                                @L["settings.defaults.resumeJobs"]
+                                @if (!Model.IsAdmin)
+                                {
+                                    <span class="d-block text-muted fw-normal" style="font-size:0.75rem;">@L["settings.defaults.adminOnly"]</span>
+                                }
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-12 d-flex justify-content-end pt-2 border-top" style="border-color:var(--ds-border)!important;">
+                    <button type="submit" class="ds-btn-gradient" id="btnSaveDefaults">
+                        <i class="bi bi-check2-circle"></i>
+                        <span>@L["settings.defaults.saveButton"]</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Right Column: Appearance, Database, Mini Chart -->
+    <div class="col-12 col-xl-5 d-flex flex-column gap-3">
+        <!-- Appearance & Language -->
+        <div class="ds-card">
+            <h5 class="fw-bold mb-1">@L["settings.appearance.heading"]</h5>
+            <p class="text-muted small mb-3">@L["settings.appearance.subtitle"]</p>
+
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <span class="small fw-semibold">@L["settings.appearance.themeLabel"]</span>
+                <div class="ds-segmented" role="group" aria-label="@L["settings.appearance.themeLabel"]">
+                    <button type="button" data-theme-choice="light" class="@(Model.Theme != "dark" ? "active" : "")">
+                        <i class="bi bi-sun me-1"></i>@L["settings.appearance.themeLight"]
+                    </button>
+                    <button type="button" data-theme-choice="dark" class="@(Model.Theme == "dark" ? "active" : "")">
+                        <i class="bi bi-moon-stars me-1"></i>@L["settings.appearance.themeDark"]
+                    </button>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 border-top" style="border-color:var(--ds-border)!important;">
+                <span class="small fw-semibold">@L["settings.appearance.langLabel"]</span>
+                <form asp-controller="Culture" asp-action="Set" method="post" class="m-0">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="@returnUrl" />
+                    <div class="ds-segmented">
+                        <button type="submit" name="culture" value="tr" class="@(currentCulture == "tr" ? "active" : "")">@L["settings.appearance.langTr"]</button>
+                        <button type="submit" name="culture" value="en" class="@(currentCulture == "en" ? "active" : "")">@L["settings.appearance.langEn"]</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- Database & Storage -->
+        <div class="ds-card">
+            <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
+                <div>
+                    <h5 class="fw-bold mb-1">@L["settings.db.heading"]</h5>
+                    <p class="text-muted small mb-0">@L["settings.db.subtitle"]</p>
+                </div>
+                <span class="ds-badge @(Model.Connection.IsReady ? "ds-badge-emerald" : "ds-badge-rose")">
+                    <span class="ds-dot @(Model.Connection.IsReady ? "ds-dot-pulse" : "")"></span>
+                    <span>@(Model.Connection.IsReady ? L["settings.db.statusReady"] : L["settings.db.statusError"])</span>
+                </span>
+            </div>
+
+            <div class="row g-2 small my-3 p-3 rounded-3 border" style="background:var(--ds-surface-subtle);border-color:var(--ds-border)!important;">
+                <div class="col-6">
+                    <div class="text-muted">@L["settings.db.host"]</div>
+                    <div class="fw-semibold font-monospace">@(string.IsNullOrWhiteSpace(Model.Connection.Host) ? "—" : Model.Connection.Host)</div>
+                </div>
+                <div class="col-3">
+                    <div class="text-muted">@L["settings.db.port"]</div>
+                    <div class="fw-semibold font-monospace">@(Model.Connection.Port?.ToString() ?? "—")</div>
+                </div>
+                <div class="col-3">
+                    <div class="text-muted">@L["settings.db.source"]</div>
+                    <div class="fw-semibold">@Model.Connection.Source</div>
+                </div>
+                <div class="col-6">
+                    <div class="text-muted">@L["settings.db.database"]</div>
+                    <div class="fw-semibold font-monospace">@(string.IsNullOrWhiteSpace(Model.Connection.Database) ? "—" : Model.Connection.Database)</div>
+                </div>
+                <div class="col-6">
+                    <div class="text-muted">@L["settings.db.username"]</div>
+                    <div class="fw-semibold font-monospace">@(string.IsNullOrWhiteSpace(Model.Connection.Username) ? "—" : Model.Connection.Username)</div>
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label small mb-1">@L["settings.db.dataRoot"]</label>
+                <div class="input-group input-group-sm">
+                    <input type="text" class="form-control font-monospace" id="dataRootInput" value="@Model.DataRoot" readonly />
+                    <button type="button" class="ds-btn-soft rounded-start-0" id="btnCopyDataRoot" title="@L["common.copy"]">
+                        <i class="bi bi-clipboard"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-end">
+                <a href="/Setup/Database" class="ds-btn-soft btn-sm text-decoration-none">
+                    <i class="bi bi-database-gear"></i>
+                    <span>@L["settings.db.changeConnection"]</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- 30-Day API Usage Mini-Chart -->
+        <div class="ds-card">
+            <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                <div>
+                    <h6 class="fw-bold mb-0">@L["settings.usage.heading"]</h6>
+                    <div class="small text-muted">@L["settings.usage.subtitle"]</div>
+                </div>
+                <a href="/History?tab=api" class="small fw-semibold text-decoration-none">@L["settings.usage.viewFull"]</a>
+            </div>
+            @if (Model.ApiUsage30d.Sum(x => x.CallCount) == 0)
+            {
+                <div class="text-muted small py-3 text-center">@L["settings.usage.empty"]</div>
+            }
+            else
+            {
+                <div style="height:170px;position:relative;">
+                    <canvas id="settingsUsageChart"></canvas>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+<!-- Configure Provider Modal -->
+<div class="modal fade" id="providerConfigModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius:20px;">
+            <div class="modal-header border-0 pb-1">
+                <h5 class="modal-title fw-bold" id="providerModalTitle"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@L["common.close"]"></button>
+            </div>
+            <div class="modal-body pt-2">
+                <input type="hidden" id="providerModalKind" />
+                <label for="providerModalKeyInput" class="form-label">@L["settings.provider.keyLabel"]</label>
+                <div class="input-group">
+                    <input type="password" class="form-control font-monospace" id="providerModalKeyInput"
+                           placeholder="@L["settings.provider.keyPlaceholder"]" autocomplete="new-password" />
+                    <button type="button" class="ds-btn-soft rounded-start-0" id="btnToggleKeyVisibility" tabindex="-1">
+                        <i class="bi bi-eye"></i>
+                    </button>
+                </div>
+                <div class="small text-muted mt-2">
+                    <i class="bi bi-shield-lock me-1"></i>@L["settings.provider.keyHint"]
+                </div>
+                <div class="mt-2 small d-none" id="providerModalTestMsg"></div>
+            </div>
+            <div class="modal-footer border-0 pt-1">
+                <button type="button" class="ds-btn-soft" id="btnModalTestKey">
+                    <i class="bi bi-plug"></i>
+                    <span>@L["settings.provider.test"]</span>
+                </button>
+                <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
+                <button type="button" class="ds-btn-gradient" id="btnModalSaveKey">
+                    <i class="bi bi-check2"></i>
+                    <span>@L["settings.provider.saveKey"]</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="settingsConfig" class="d-none"
+     data-save-key-url="@Url.Action("SaveProviderKey", "Settings")"
+     data-remove-key-url="@Url.Action("RemoveProviderKey", "Settings")"
+     data-test-url="@Url.Action("TestProvider", "Settings")"
+     data-save-defaults-url="@Url.Action("SaveDefaults", "Settings")"
+     data-save-theme-url="@Url.Action("SaveTheme", "Settings")"></div>
+<script type="application/json" id="settingsUsageData">@Html.Raw(usageChartJson)</script>
+<script type="application/json" id="settingsI18nData">@Html.Raw(i18nJson)</script>
+
+@section Scripts {
+    <script src="~/js/settings.js" asp-append-version="true"></script>
+}

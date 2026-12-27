@@ -1,0 +1,459 @@
+@model HistoryIndexViewModel
+@{
+    ViewData["Title"] = L["history.title"].Value;
+    var projectNames = Model.Projects.ToDictionary(p => p.Id, p => p.Name);
+
+    string ActionBadgeClass(string action)
+    {
+        var lower = (action ?? "").ToLowerInvariant();
+        if (lower.Contains("deleted") || lower.Contains("removed") || lower.Contains("failed")) return "ds-badge-rose";
+        if (lower.Contains("created") || lower.Contains("restored") || lower.Contains("generated")) return "ds-badge-emerald";
+        if (lower.Contains("cleaned") || lower.Contains("split")) return "ds-badge-purple";
+        if (lower.Contains("paused") || lower.Contains("stopped")) return "ds-badge-amber";
+        return "ds-badge-blue";
+    }
+
+    string BuildPageUrl(int targetPage) => Url.Action("Index", "History", new
+    {
+        tab = "audit",
+        userId = Model.Filter.UserId,
+        projectId = Model.Filter.ProjectId,
+        actionFilter = Model.Filter.ActionFilter,
+        entityType = Model.Filter.EntityType,
+        from = Model.Filter.From?.ToString("yyyy-MM-dd"),
+        to = Model.Filter.To?.ToString("yyyy-MM-dd"),
+        page = targetPage,
+        pageSize = Model.Filter.PageSize,
+        days = Model.ApiDays
+    }) ?? "#";
+
+    var providers = new[] { ProviderKind.Gemini, ProviderKind.Tavily, ProviderKind.Firecrawl };
+    var summaryMap = Model.ApiSummary.ToDictionary(s => s.Provider);
+}
+
+@section Styles {
+<style>
+    .ds-pill-tabs .nav-link {
+        border-radius: 12px;
+        color: var(--ds-text-secondary);
+        font-weight: 600;
+        font-size: 0.88rem;
+        padding: 0.55rem 1.05rem;
+        border: 1px solid transparent;
+        transition: all var(--ds-transition);
+    }
+    .ds-pill-tabs .nav-link:hover {
+        background: var(--ds-surface-hover);
+        color: var(--ds-text);
+    }
+    .ds-pill-tabs .nav-link.active {
+        background: var(--ds-gradient-soft);
+        color: var(--ds-blue);
+        border-color: rgba(59, 130, 246, 0.28);
+    }
+    [data-theme="dark"] .ds-pill-tabs .nav-link.active {
+        color: #60a5fa;
+    }
+    .ds-json-pre {
+        background: var(--ds-terminal-bg);
+        color: var(--ds-terminal-text);
+        border: 1px solid var(--ds-terminal-border);
+        border-radius: 12px;
+        padding: 1rem;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.8rem;
+        max-height: 420px;
+        overflow: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+        margin: 0;
+    }
+</style>
+}
+
+@await Html.PartialAsync("_PageHeader", (L["history.title"].Value, (string?)L["history.subtitle"].Value, (string?)null, (string?)null, (string?)null))
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    @await Html.PartialAsync("_ErrorState", (L["common.errorTitle"].Value, Model.ErrorMessage, Url.Action("Index", "History", new { tab = Model.ActiveTab, days = Model.ApiDays })))
+}
+else
+{
+    <ul class="nav ds-pill-tabs gap-2 mb-3" role="tablist">
+        <li class="nav-item" role="presentation">
+            <a class="nav-link @(Model.ActiveTab == "audit" ? "active" : "")"
+               href="@Url.Action("Index", "History", new { tab = "audit", days = Model.ApiDays })">
+                <i class="bi bi-journal-text me-1"></i>@L["history.tabs.audit"]
+            </a>
+        </li>
+        <li class="nav-item" role="presentation">
+            <a class="nav-link @(Model.ActiveTab == "api" ? "active" : "")"
+               href="@Url.Action("Index", "History", new { tab = "api", days = Model.ApiDays })">
+                <i class="bi bi-activity me-1"></i>@L["history.tabs.api"]
+            </a>
+        </li>
+    </ul>
+
+    @if (Model.ActiveTab == "audit")
+    {
+        <!-- Audit Log Filters -->
+        <div class="ds-card mb-3">
+            <form method="get" action="/History" class="row g-2 align-items-end">
+                <input type="hidden" name="tab" value="audit" />
+                <input type="hidden" name="days" value="@Model.ApiDays" />
+
+                @if (Model.IsAdmin)
+                {
+                    <div class="col-12 col-md-2">
+                        <label for="auditUserId" class="form-label">@L["history.filter.userId"]</label>
+                        <input type="text" class="form-control form-control-sm" id="auditUserId" name="userId"
+                               value="@Model.Filter.UserId" placeholder="@L["history.filter.userPlaceholder"]" />
+                    </div>
+                }
+
+                <div class="col-6 col-md-2">
+                    <label for="auditProjectId" class="form-label">@L["history.filter.project"]</label>
+                    <select class="form-select form-select-sm" id="auditProjectId" name="projectId">
+                        <option value="">@L["history.filter.allProjects"]</option>
+                        @foreach (var p in Model.Projects)
+                        {
+                            <option value="@p.Id" selected="@(p.Id == Model.Filter.ProjectId)">@p.Name</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-6 col-md-2">
+                    <label for="auditAction" class="form-label">@L["history.filter.action"]</label>
+                    <input type="text" list="knownAuditActions" class="form-control form-control-sm" id="auditAction"
+                           name="actionFilter" value="@Model.Filter.ActionFilter" placeholder="@L["history.filter.actionPlaceholder"]" />
+                    <datalist id="knownAuditActions">
+                        @foreach (var act in Model.KnownActions)
+                        {
+                            <option value="@act"></option>
+                        }
+                    </datalist>
+                </div>
+
+                <div class="col-6 col-md-2">
+                    <label for="auditEntityType" class="form-label">@L["history.filter.entityType"]</label>
+                    <select class="form-select form-select-sm" id="auditEntityType" name="entityType">
+                        <option value="">@L["history.filter.allEntities"]</option>
+                        @foreach (var et in Model.KnownEntityTypes)
+                        {
+                            <option value="@et" selected="@string.Equals(et, Model.Filter.EntityType, StringComparison.OrdinalIgnoreCase)">@et</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="col-6 col-md-1">
+                    <label for="auditFrom" class="form-label">@L["history.filter.from"]</label>
+                    <input type="date" class="form-control form-control-sm" id="auditFrom" name="from"
+                           value="@Model.Filter.From?.ToString("yyyy-MM-dd")" />
+                </div>
+
+                <div class="col-6 col-md-1">
+                    <label for="auditTo" class="form-label">@L["history.filter.to"]</label>
+                    <input type="date" class="form-control form-control-sm" id="auditTo" name="to"
+                           value="@Model.Filter.To?.ToString("yyyy-MM-dd")" />
+                </div>
+
+                <div class="col-12 col-md-2 d-flex gap-2">
+                    <button type="submit" class="ds-btn-gradient btn-sm flex-grow-1 py-2">
+                        <i class="bi bi-funnel"></i>
+                        <span>@L["history.filter.apply"]</span>
+                    </button>
+                    <a href="/History?tab=audit&days=@Model.ApiDays" class="ds-btn-soft btn-sm py-2 px-2 text-decoration-none" title="@L["history.filter.reset"]">
+                        <i class="bi bi-arrow-counterclockwise"></i>
+                    </a>
+                </div>
+            </form>
+        </div>
+
+        <!-- Audit Log Table -->
+        <div class="ds-card">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <span class="ds-badge ds-badge-slate">
+                    @string.Format(CultureInfo.CurrentCulture, L["history.audit.totalEntries"].Value, Model.AuditLogs.TotalCount)
+                </span>
+                @if (Model.AuditLogs.TotalPages > 1)
+                {
+                    <span class="small text-muted">
+                        @string.Format(CultureInfo.CurrentCulture, L["history.audit.pageInfo"].Value, Model.AuditLogs.Page, Model.AuditLogs.TotalPages)
+                    </span>
+                }
+            </div>
+
+            @if (Model.AuditLogs.Items.Count == 0)
+            {
+                @await Html.PartialAsync("_EmptyState", (L["history.audit.emptyTitle"].Value, L["history.audit.emptyDesc"].Value, "bi-journal-x", (string?)null, (string?)null))
+            }
+            else
+            {
+                <div class="ds-table-wrap">
+                    <table class="ds-table">
+                        <thead>
+                            <tr>
+                                <th>@L["history.audit.col.timestamp"]</th>
+                                <th>@L["history.audit.col.user"]</th>
+                                <th>@L["history.audit.col.project"]</th>
+                                <th>@L["history.audit.col.action"]</th>
+                                <th>@L["history.audit.col.entity"]</th>
+                                <th>@L["history.audit.col.ip"]</th>
+                                <th class="text-end">@L["history.audit.col.details"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in Model.AuditLogs.Items)
+                            {
+                                var projectName = item.ProjectId.HasValue && projectNames.TryGetValue(item.ProjectId.Value, out var pn)
+                                    ? pn
+                                    : null;
+                                <tr>
+                                    <td class="small text-muted text-nowrap">@item.Timestamp.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                                    <td>
+                                        <span class="fw-medium">@item.UserName</span>
+                                        @if (item.IsSystem)
+                                        {
+                                            <span class="ds-badge ds-badge-cyan ms-1">@L["history.audit.systemBadge"]</span>
+                                        }
+                                    </td>
+                                    <td class="small">
+                                        @if (projectName is not null)
+                                        {
+                                            <a href="/Projects/Details/@item.ProjectId" class="text-decoration-none">@projectName</a>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                    </td>
+                                    <td><span class="ds-badge @ActionBadgeClass(item.Action)">@item.Action</span></td>
+                                    <td class="small">
+                                        <span class="fw-medium">@item.EntityType</span>
+                                        @if (!string.IsNullOrWhiteSpace(item.EntityId))
+                                        {
+                                            var shortId = item.EntityId.Length > 12 ? item.EntityId[..8] + "…" : item.EntityId;
+                                            <span class="text-muted font-monospace ms-1" title="@item.EntityId">@shortId</span>
+                                        }
+                                    </td>
+                                    <td class="small font-monospace text-muted">@(string.IsNullOrWhiteSpace(item.IpAddress) ? "—" : item.IpAddress)</td>
+                                    <td class="text-end">
+                                        <button type="button"
+                                                class="ds-btn-soft btn-sm py-1 px-2"
+                                                data-audit-details-btn
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#auditDetailsModal"
+                                                data-audit-action="@item.Action"
+                                                data-audit-time="@item.Timestamp.ToLocalTime().ToString("F", CultureInfo.CurrentCulture)"
+                                                data-audit-json="@(item.DetailsJson ?? "")">
+                                            <i class="bi bi-braces"></i>
+                                            <span>@L["history.audit.detailsBtn"]</span>
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @if (Model.AuditLogs.TotalPages > 1)
+                {
+                    <div class="d-flex justify-content-between align-items-center mt-3">
+                        <a href="@BuildPageUrl(Math.Max(1, Model.AuditLogs.Page - 1))"
+                           class="ds-btn-soft btn-sm text-decoration-none @(Model.AuditLogs.Page <= 1 ? "disabled opacity-50 pe-none" : "")">
+                            <i class="bi bi-chevron-left"></i>
+                            <span>@L["history.audit.prev"]</span>
+                        </a>
+                        <span class="small text-muted">
+                            @string.Format(CultureInfo.CurrentCulture, L["history.audit.pageInfo"].Value, Model.AuditLogs.Page, Model.AuditLogs.TotalPages)
+                        </span>
+                        <a href="@BuildPageUrl(Math.Min(Model.AuditLogs.TotalPages, Model.AuditLogs.Page + 1))"
+                           class="ds-btn-soft btn-sm text-decoration-none @(Model.AuditLogs.Page >= Model.AuditLogs.TotalPages ? "disabled opacity-50 pe-none" : "")">
+                            <span>@L["history.audit.next"]</span>
+                            <i class="bi bi-chevron-right"></i>
+                        </a>
+                    </div>
+                }
+            }
+        </div>
+
+        <!-- Audit JSON Details Modal -->
+        <div class="modal fade" id="auditDetailsModal" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-lg modal-dialog-centered">
+                <div class="modal-content" style="border-radius:20px;">
+                    <div class="modal-header border-0 pb-1">
+                        <div>
+                            <h5 class="modal-title fw-bold mb-0">@L["history.audit.modalTitle"]</h5>
+                            <div class="small text-muted" id="auditModalMeta"></div>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@L["common.close"]"></button>
+                    </div>
+                    <div class="modal-body pt-2">
+                        <pre class="ds-json-pre" id="auditModalJson"></pre>
+                    </div>
+                    <div class="modal-footer border-0 pt-1">
+                        <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.close"]</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- API Usage Tab -->
+        <div class="ds-toolbar">
+            <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-calendar3 text-primary"></i>
+                <span class="small fw-semibold">@L["history.api.rangeLabel"]</span>
+            </div>
+            <div class="ds-segmented">
+                <a href="@Url.Action("Index", "History", new { tab = "api", days = 7 })" class="btn btn-sm border-0 rounded-2 px-3 py-1 fw-semibold @(Model.ApiDays == 7 ? "bg-body shadow-sm text-primary" : "text-muted")">@L["history.api.days7"]</a>
+                <a href="@Url.Action("Index", "History", new { tab = "api", days = 30 })" class="btn btn-sm border-0 rounded-2 px-3 py-1 fw-semibold @(Model.ApiDays == 30 ? "bg-body shadow-sm text-primary" : "text-muted")">@L["history.api.days30"]</a>
+                <a href="@Url.Action("Index", "History", new { tab = "api", days = 90 })" class="btn btn-sm border-0 rounded-2 px-3 py-1 fw-semibold @(Model.ApiDays == 90 ? "bg-body shadow-sm text-primary" : "text-muted")">@L["history.api.days90"]</a>
+            </div>
+        </div>
+
+        <!-- 3 Provider Summary Cards -->
+        <div class="row g-3 mb-4">
+            @foreach (var prov in providers)
+            {
+                summaryMap.TryGetValue(prov, out var s);
+                var calls = s?.CallCount ?? 0;
+                var okCalls = s?.SuccessCount ?? 0;
+                var rate = calls > 0 ? (double)okCalls / calls * 100.0 : 0.0;
+                var inTok = s?.InputTokens ?? 0;
+                var outTok = s?.OutputTokens ?? 0;
+                var credits = s?.TotalCredits ?? 0m;
+
+                var (icon, gradBg, label) = prov switch
+                {
+                    ProviderKind.Gemini => ("bi-stars", "linear-gradient(135deg,#3b82f6,#8b5cf6)", "Gemini AI"),
+                    ProviderKind.Tavily => ("bi-search", "linear-gradient(135deg,#06b6d4,#2563eb)", "Tavily Search"),
+                    _ => ("bi-fire", "linear-gradient(135deg,#f59e0b,#ef4444)", "Firecrawl")
+                };
+
+                <div class="col-12 col-md-4">
+                    <div class="ds-card h-100">
+                        <div class="d-flex align-items-center justify-content-between mb-3">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="d-inline-flex align-items-center justify-content-center text-white rounded-3"
+                                      style="width:40px;height:40px;background:@gradBg;font-size:1.15rem;">
+                                    <i class="bi @icon"></i>
+                                </span>
+                                <div>
+                                    <div class="fw-bold">@label</div>
+                                    <div class="small text-muted">@L["history.api.calls"]</div>
+                                </div>
+                            </div>
+                            <span class="fs-3 fw-bold">@calls.ToString("N0", CultureInfo.CurrentCulture)</span>
+                        </div>
+                        <div class="row g-2 small pt-2 border-top" style="border-color:var(--ds-border)!important;">
+                            <div class="col-6">
+                                <div class="text-muted">@L["history.api.successRate"]</div>
+                                <div class="fw-bold @(calls == 0 ? "text-muted" : rate >= 95 ? "text-success" : rate >= 80 ? "text-warning" : "text-danger")">
+                                    @(calls == 0 ? "—" : $"{rate:0.1}%")
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="text-muted">@L["history.api.credits"]</div>
+                                <div class="fw-bold">@credits.ToString("0.###", CultureInfo.CurrentCulture)</div>
+                            </div>
+                            <div class="col-12">
+                                <div class="text-muted">@L["history.api.tokens"]</div>
+                                <div class="fw-semibold font-monospace">@inTok.ToString("N0", CultureInfo.CurrentCulture) / @outTok.ToString("N0", CultureInfo.CurrentCulture)</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <!-- Detailed Usage Log Table -->
+        <div class="ds-card">
+            <h5 class="fw-bold mb-3">@L["history.api.logHeading"]</h5>
+            @if (Model.ApiItems.Count == 0)
+            {
+                @await Html.PartialAsync("_EmptyState", (L["history.api.emptyTitle"].Value, L["history.api.emptyDesc"].Value, "bi-activity", (string?)null, (string?)null))
+            }
+            else
+            {
+                <div class="ds-table-wrap">
+                    <table class="ds-table">
+                        <thead>
+                            <tr>
+                                <th>@L["history.api.col.timestamp"]</th>
+                                <th>@L["history.api.col.provider"]</th>
+                                <th>@L["history.api.col.operation"]</th>
+                                <th>@L["history.api.col.tokens"]</th>
+                                <th>@L["history.api.col.credits"]</th>
+                                <th>@L["history.api.col.duration"]</th>
+                                <th>@L["history.api.col.status"]</th>
+                                <th>@L["history.api.col.error"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in Model.ApiItems)
+                            {
+                                var pCls = item.Provider switch
+                                {
+                                    ProviderKind.Gemini => "ds-badge-purple",
+                                    ProviderKind.Tavily => "ds-badge-cyan",
+                                    _ => "ds-badge-amber"
+                                };
+                                <tr>
+                                    <td class="small text-muted text-nowrap">@item.Timestamp.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                                    <td><span class="ds-badge @pCls">@item.Provider</span></td>
+                                    <td class="small font-monospace">@item.Operation</td>
+                                    <td class="small font-monospace">@item.InputTokens / @item.OutputTokens</td>
+                                    <td class="small">@item.Credits.ToString("0.###", CultureInfo.CurrentCulture)</td>
+                                    <td class="small text-muted">@item.DurationMs ms</td>
+                                    <td>
+                                        @if (item.Success)
+                                        {
+                                            <span class="ds-badge ds-badge-emerald">@L["history.api.ok"]</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="ds-badge ds-badge-rose">@L["history.api.failed"]</span>
+                                        }
+                                    </td>
+                                    <td class="small text-danger" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="@item.Error">
+                                        @(string.IsNullOrWhiteSpace(item.Error) ? "—" : item.Error)
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    }
+}
+
+@section Scripts {
+<script>
+    (function () {
+        document.querySelectorAll('[data-audit-details-btn]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const action = btn.dataset.auditAction || '';
+                const time = btn.dataset.auditTime || '';
+                const raw = btn.dataset.auditJson || '';
+                const metaEl = document.getElementById('auditModalMeta');
+                const jsonEl = document.getElementById('auditModalJson');
+                if (metaEl) metaEl.textContent = `${action} · ${time}`;
+                if (jsonEl) {
+                    if (!raw.trim()) {
+                        jsonEl.textContent = @Json.Serialize(L["history.audit.noDetails"].Value);
+                    } else {
+                        try {
+                            jsonEl.textContent = JSON.stringify(JSON.parse(raw), null, 2);
+                        } catch {
+                            jsonEl.textContent = raw;
+                        }
+                    }
+                }
+            });
+        });
+    })();
+</script>
+}

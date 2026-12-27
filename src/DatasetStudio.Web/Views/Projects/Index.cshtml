@@ -1,0 +1,294 @@
+@model ProjectsIndexViewModel
+@{
+    ViewData["Title"] = L["projects.title"].Value;
+    var hasFilter = !string.IsNullOrWhiteSpace(Model.Search) || Model.ShowArchived;
+    var templates = new (string Key, string Icon, string TitleKey, string DescKey)[]
+    {
+        ("products", "bi-bag-check", "projects.template.products", "projects.template.productsDesc"),
+        ("articles", "bi-newspaper", "projects.template.articles", "projects.template.articlesDesc"),
+        ("companies", "bi-buildings", "projects.template.companies", "projects.template.companiesDesc"),
+        ("jobs", "bi-briefcase", "projects.template.jobs", "projects.template.jobsDesc"),
+        ("blank", "bi-file-earmark-plus", "projects.template.blank", "projects.template.blankDesc")
+    };
+}
+
+<div class="ds-page-header">
+    <div>
+        <h1 class="ds-page-title">@L["projects.title"]</h1>
+        <p class="ds-page-subtitle">@L["projects.subtitle"]</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="/Discovery" class="ds-btn-soft text-decoration-none">
+            <i class="bi bi-compass"></i>
+            <span>@L["nav.discovery"]</span>
+        </a>
+        <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#ds-create-project-modal">
+            <i class="bi bi-plus-lg"></i>
+            <span>@L["projects.newProject"]</span>
+        </button>
+    </div>
+</div>
+
+<!-- Filter Toolbar -->
+<form method="get" action="/Projects" class="ds-toolbar">
+    <div class="d-flex flex-wrap align-items-center gap-3 flex-grow-1">
+        <div class="position-relative flex-grow-1" style="max-width:380px;">
+            <i class="bi bi-search position-absolute top-50 translate-middle-y text-muted" style="left:0.9rem;"></i>
+            <input type="search" name="search" class="form-control ps-5" value="@Model.Search"
+                   placeholder="@L["projects.searchPlaceholder"]" aria-label="@L["common.search"]" />
+        </div>
+        <div class="form-check form-switch m-0">
+            <input class="form-check-input" type="checkbox" id="showArchived" name="showArchived" value="true"
+                   @(Model.ShowArchived ? "checked" : "") onchange="this.form.submit()" />
+            <label class="form-check-label small fw-medium" for="showArchived">@L["projects.showArchived"]</label>
+        </div>
+    </div>
+    <div class="d-flex align-items-center gap-2">
+        <button type="submit" class="ds-btn-soft">
+            <i class="bi bi-funnel"></i>
+            <span>@L["projects.filterButton"]</span>
+        </button>
+        @if (hasFilter)
+        {
+            <a href="/Projects" class="ds-btn-soft text-decoration-none">
+                <i class="bi bi-x-lg"></i>
+                <span>@L["projects.clearFilters"]</span>
+            </a>
+        }
+    </div>
+</form>
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage, "/Projects")' />
+}
+else if (Model.Projects.Count == 0)
+{
+    <div class="ds-card">
+        <div class="ds-empty">
+            <div class="ds-empty-icon">
+                <i class="bi @(hasFilter ? "bi-search" : "bi-folder2-open")"></i>
+            </div>
+            <h4>@(hasFilter ? L["projects.empty.filteredTitle"] : L["projects.empty.title"])</h4>
+            <p>@(hasFilter ? L["projects.empty.filteredDescription"] : L["projects.empty.description"])</p>
+            @if (hasFilter)
+            {
+                <a href="/Projects" class="ds-btn-soft text-decoration-none">@L["projects.clearFilters"]</a>
+            }
+            else
+            {
+                <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#ds-create-project-modal">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>@L["projects.newProject"]</span>
+                </button>
+            }
+        </div>
+    </div>
+}
+else
+{
+    <div class="row g-3">
+        @foreach (var p in Model.Projects)
+        {
+            <div class="col-12 col-md-6 col-xl-4">
+                <div class="ds-card ds-card-hover h-100 d-flex flex-column">
+                    <div class="d-flex align-items-start justify-content-between gap-2 mb-2">
+                        <div class="min-w-0">
+                            <a href="/Projects/Details/@p.Id" class="fw-bold fs-5 text-decoration-none d-block text-truncate" style="color:var(--ds-text);letter-spacing:-0.02em;">
+                                @p.Name
+                            </a>
+                            <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                @if (!string.IsNullOrWhiteSpace(p.Topic))
+                                {
+                                    <span class="ds-badge ds-badge-blue">
+                                        <i class="bi bi-tag"></i>@p.Topic
+                                    </span>
+                                }
+                                @if (p.IsArchived)
+                                {
+                                    <span class="ds-badge ds-badge-slate">@L["projects.archivedBadge"]</span>
+                                }
+                            </div>
+                        </div>
+                        <div class="dropdown flex-shrink-0">
+                            <button type="button" class="ds-icon-btn" style="width:34px;height:34px;border-radius:10px;" data-bs-toggle="dropdown" aria-label="@L["common.actions"]">
+                                <i class="bi bi-three-dots-vertical"></i>
+                            </button>
+                            <ul class="dropdown-menu dropdown-menu-end shadow-lg border-0" style="border-radius:12px;">
+                                <li>
+                                    <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="/Projects/Details/@p.Id">
+                                        <i class="bi bi-folder2-open"></i><span>@L["projects.action.open"]</span>
+                                    </a>
+                                </li>
+                                <li>
+                                    <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="/ResearchJobs/New?projectId=@p.Id">
+                                        <i class="bi bi-play-circle"></i><span>@L["projects.action.newResearch"]</span>
+                                    </a>
+                                </li>
+                                <li>
+                                    <form asp-action="ToggleArchive" asp-route-id="@p.Id" method="post" class="m-0">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="archive" value="@((!p.IsArchived).ToString().ToLowerInvariant())" />
+                                        <button type="submit" class="dropdown-item py-2 d-flex align-items-center gap-2">
+                                            <i class="bi @(p.IsArchived ? "bi-arrow-counterclockwise" : "bi-archive")"></i>
+                                            <span>@(p.IsArchived ? L["projects.action.restore"] : L["projects.action.archive"])</span>
+                                        </button>
+                                    </form>
+                                </li>
+                                <li><hr class="dropdown-divider my-1" /></li>
+                                <li>
+                                    <form asp-action="Delete" asp-route-id="@p.Id" method="post" class="m-0" data-ds-confirm-delete="@p.Name">
+                                        @Html.AntiForgeryToken()
+                                        <button type="submit" class="dropdown-item py-2 d-flex align-items-center gap-2 text-danger">
+                                            <i class="bi bi-trash3"></i><span>@L["projects.action.delete"]</span>
+                                        </button>
+                                    </form>
+                                </li>
+                            </ul>
+                        </div>
+                    </div>
+
+                    <p class="small text-muted mb-3 flex-grow-1" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+                        @(string.IsNullOrWhiteSpace(p.Description) ? "—" : p.Description)
+                    </p>
+
+                    <div class="row g-2 mb-3 text-center">
+                        <div class="col-3">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold small">@p.RecordCount.ToString("N0")</div>
+                                <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.records"]</div>
+                            </div>
+                        </div>
+                        <div class="col-3">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold small">@p.JobCount</div>
+                                <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.jobs"]</div>
+                            </div>
+                        </div>
+                        <div class="col-3">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold small">@p.VersionCount</div>
+                                <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.versions"]</div>
+                            </div>
+                        </div>
+                        <div class="col-3">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold small">@p.ColumnCount</div>
+                                <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.columns"]</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex align-items-center justify-content-between pt-2 border-top" style="border-color:var(--ds-border)!important;">
+                        <span class="text-muted" style="font-size:0.75rem;">
+                            <i class="bi bi-clock me-1"></i>@p.UpdatedAt.ToLocalTime().ToString("g")
+                        </span>
+                        <div class="d-flex gap-2">
+                            <a href="/ResearchJobs/New?projectId=@p.Id" class="ds-btn-soft py-1 px-2 text-decoration-none" style="font-size:0.78rem;">
+                                <i class="bi bi-play-fill"></i><span>@L["projects.action.newResearch"]</span>
+                            </a>
+                            <a href="/Projects/Details/@p.Id" class="ds-btn-gradient py-1 px-3 text-decoration-none" style="font-size:0.78rem;">
+                                <span>@L["projects.action.open"]</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+<!-- Create Project Modal -->
+<div class="modal fade" id="ds-create-project-modal" tabindex="-1" aria-labelledby="dsCreateProjectTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content" style="border-radius:20px;">
+            <form asp-action="Create" method="post" data-loading>
+                @Html.AntiForgeryToken()
+                <div class="modal-header border-0 pb-1">
+                    <div>
+                        <h5 class="modal-title fw-bold" id="dsCreateProjectTitle">@L["projects.createTitle"]</h5>
+                        <div class="small text-muted">@L["projects.createSubtitle"]</div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@L["common.close"]"></button>
+                </div>
+                <div class="modal-body pt-3">
+                    <div class="row g-3 mb-3">
+                        <div class="col-12 col-md-7">
+                            <label class="form-label" for="create-proj-name">@L["projects.field.name"] *</label>
+                            <input id="create-proj-name" name="Name" type="text" class="form-control" maxlength="200" required
+                                   placeholder="@L["projects.field.namePlaceholder"]" />
+                        </div>
+                        <div class="col-12 col-md-5">
+                            <label class="form-label" for="create-proj-topic">@L["projects.field.topic"]</label>
+                            <input id="create-proj-topic" name="Topic" type="text" class="form-control" maxlength="500"
+                                   placeholder="@L["projects.field.topicPlaceholder"]" />
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label" for="create-proj-desc">@L["projects.field.description"]</label>
+                            <textarea id="create-proj-desc" name="Description" class="form-control" rows="2" maxlength="2000"
+                                      placeholder="@L["projects.field.descriptionPlaceholder"]"></textarea>
+                        </div>
+                    </div>
+
+                    <label class="form-label mb-2">@L["projects.field.template"]</label>
+                    <div class="row g-2">
+                        @foreach (var tpl in templates)
+                        {
+                            var id = $"tpl-{tpl.Key}";
+                            <div class="col-12 col-sm-6">
+                                <input type="radio" class="btn-check" name="TemplateKey" id="@id" value="@tpl.Key" @(tpl.Key == "products" ? "checked" : "") />
+                                <label class="btn btn-outline-primary w-100 text-start p-3 rounded-3 h-100" for="@id"
+                                       style="border-color:var(--ds-border-strong);color:var(--ds-text);">
+                                    <div class="d-flex align-items-center gap-2 fw-semibold small mb-1">
+                                        <i class="bi @tpl.Icon text-primary"></i>
+                                        <span>@L[tpl.TitleKey]</span>
+                                    </div>
+                                    <div class="text-muted" style="font-size:0.74rem;">@L[tpl.DescKey]</div>
+                                </label>
+                            </div>
+                        }
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-2">
+                    <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
+                    <button type="submit" class="ds-btn-gradient">
+                        <i class="bi bi-plus-lg"></i>
+                        <span>@L["common.create"]</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            document.querySelectorAll('form[data-ds-confirm-delete]').forEach(form => {
+                form.addEventListener('submit', async e => {
+                    e.preventDefault();
+                    const ok = await window.DS.confirm(
+                        @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["projects.confirm.deleteTitle"].Value)),
+                        @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["projects.confirm.deleteBody"].Value)),
+                        {
+                            confirmText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["projects.action.delete"].Value)),
+                            cancelText: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(L["common.cancel"].Value)),
+                            danger: true
+                        }
+                    );
+                    if (ok) form.submit();
+                });
+            });
+
+            @if (Model.OpenCreateModal)
+            {
+                <text>
+                document.addEventListener('DOMContentLoaded', () => {
+                    const modalEl = document.getElementById('ds-create-project-modal');
+                    if (modalEl && window.bootstrap) new window.bootstrap.Modal(modalEl).show();
+                });
+                </text>
+            }
+        })();
+    </script>
+}

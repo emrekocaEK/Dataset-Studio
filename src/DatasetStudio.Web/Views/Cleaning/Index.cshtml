@@ -1,0 +1,569 @@
+@using System.Text.Json
+@model CleaningIndexViewModel
+@{
+    ViewData["Title"] = L["cleaning.title"].Value;
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    var columnsJson = JsonSerializer.Serialize(Model.Columns.Select(c => new { name = c.Name, displayName = string.IsNullOrWhiteSpace(c.DisplayName) ? c.Name : c.DisplayName, dataType = c.DataType.ToString() }), jsonOptions);
+    var runsJson = JsonSerializer.Serialize(Model.Runs.Select(r => new
+    {
+        id = r.Id,
+        kind = r.Kind.ToString(),
+        inputCount = r.InputCount,
+        outputCount = r.OutputCount,
+        removedCount = r.RemovedCount,
+        modifiedCount = r.ModifiedCount,
+        versionBeforeId = r.VersionBeforeId,
+        createdAt = r.CreatedAt
+    }), jsonOptions);
+    var i18nJson = JsonSerializer.Serialize(new
+    {
+        stepKind = new
+        {
+            filter = L["cleaning.pipeline.stepKind.filter"].Value,
+            transform = L["cleaning.pipeline.stepKind.transform"].Value,
+            dedupe = L["cleaning.pipeline.stepKind.dedupe"].Value
+        },
+        column = L["cleaning.pipeline.column"].Value,
+        allColumns = L["cleaning.pipeline.allColumns"].Value,
+        operation = L["cleaning.pipeline.operation"].Value,
+        mode = L["cleaning.pipeline.mode"].Value,
+        value = L["cleaning.pipeline.value"].Value,
+        value2 = L["cleaning.pipeline.value2"].Value,
+        find = L["cleaning.pipeline.find"].Value,
+        replaceWith = L["cleaning.pipeline.replaceWith"].Value,
+        targetType = L["cleaning.pipeline.targetType"].Value,
+        keyColumns = L["cleaning.pipeline.keyColumns"].Value,
+        fuzzy = L["cleaning.pipeline.fuzzy"].Value,
+        moveUp = L["cleaning.pipeline.moveUp"].Value,
+        moveDown = L["cleaning.pipeline.moveDown"].Value,
+        removeStep = L["cleaning.pipeline.removeStep"].Value,
+        modeKeep = L["cleaning.pipeline.mode.keep"].Value,
+        modeRemove = L["cleaning.pipeline.mode.remove"].Value,
+        fillConstant = L["cleaning.pipeline.fill.constant"].Value,
+        fillMean = L["cleaning.pipeline.fill.mean"].Value,
+        fillMedian = L["cleaning.pipeline.fill.median"].Value,
+        fillMode = L["cleaning.pipeline.fill.mode"].Value,
+        ops = new Dictionary<string, string>
+        {
+            ["equals"] = L["cleaning.pipeline.op.equals"].Value,
+            ["notEquals"] = L["cleaning.pipeline.op.notEquals"].Value,
+            ["contains"] = L["cleaning.pipeline.op.contains"].Value,
+            ["notContains"] = L["cleaning.pipeline.op.notContains"].Value,
+            ["startsWith"] = L["cleaning.pipeline.op.startsWith"].Value,
+            ["endsWith"] = L["cleaning.pipeline.op.endsWith"].Value,
+            ["regex"] = L["cleaning.pipeline.op.regex"].Value,
+            ["isEmpty"] = L["cleaning.pipeline.op.isEmpty"].Value,
+            ["isNotEmpty"] = L["cleaning.pipeline.op.isNotEmpty"].Value,
+            ["gt"] = L["cleaning.pipeline.op.gt"].Value,
+            ["gte"] = L["cleaning.pipeline.op.gte"].Value,
+            ["lt"] = L["cleaning.pipeline.op.lt"].Value,
+            ["lte"] = L["cleaning.pipeline.op.lte"].Value,
+            ["between"] = L["cleaning.pipeline.op.between"].Value,
+            ["inList"] = L["cleaning.pipeline.op.inList"].Value,
+            ["trim"] = L["cleaning.pipeline.op.trim"].Value,
+            ["lower"] = L["cleaning.pipeline.op.lower"].Value,
+            ["upper"] = L["cleaning.pipeline.op.upper"].Value,
+            ["titleCase"] = L["cleaning.pipeline.op.titleCase"].Value,
+            ["replace"] = L["cleaning.pipeline.op.replace"].Value,
+            ["regexReplace"] = L["cleaning.pipeline.op.regexReplace"].Value,
+            ["stripHtml"] = L["cleaning.pipeline.op.stripHtml"].Value,
+            ["normalizeWhitespace"] = L["cleaning.pipeline.op.normalizeWhitespace"].Value,
+            ["castType"] = L["cleaning.pipeline.op.castType"].Value,
+            ["fillMissing"] = L["cleaning.pipeline.op.fillMissing"].Value,
+            ["setNull"] = L["cleaning.pipeline.op.setNull"].Value,
+            ["normalizeDate"] = L["cleaning.pipeline.op.normalizeDate"].Value
+        },
+        emptyTitle = L["cleaning.pipeline.emptyTitle"].Value,
+        emptyDesc = L["cleaning.pipeline.emptyDesc"].Value,
+        needStep = L["cleaning.preview.needStep"].Value,
+        confirmTitle = L["cleaning.confirm.title"].Value,
+        confirmBody = L["cleaning.confirm.body"].Value,
+        confirmBodyWithSnapshot = L["cleaning.confirm.bodyWithSnapshot"].Value,
+        confirmOk = L["cleaning.confirm.ok"].Value,
+        cancel = L["common.cancel"].Value,
+        appliedToast = L["cleaning.preview.appliedToast"].Value,
+        viewVersion = L["cleaning.preview.viewVersion"].Value,
+        noDiff = L["cleaning.preview.noDiff"].Value,
+        actions = new
+        {
+            keep = L["cleaning.preview.action.keep"].Value,
+            modify = L["cleaning.preview.action.modify"].Value,
+            remove = L["cleaning.preview.action.remove"].Value,
+            duplicate = L["cleaning.preview.action.duplicate"].Value
+        },
+        before = L["cleaning.preview.before"].Value,
+        after = L["cleaning.preview.after"].Value,
+        actionCol = L["cleaning.preview.col.action"].Value,
+        sumValid = L["cleaning.split.sumValid"].Value,
+        sumInvalid = L["cleaning.split.sumInvalid"].Value,
+        splitResultToast = L["cleaning.split.resultToast"].Value,
+        train = L["cleaning.split.train"].Value,
+        validation = L["cleaning.split.validation"].Value,
+        test = L["cleaning.split.test"].Value,
+        snapshotBadge = L["cleaning.history.snapshotBadge"].Value,
+        requestFailed = L["cleaning.error.requestFailed"].Value
+    }, jsonOptions);
+}
+
+@section Styles {
+<style>
+    .ds-step-card {
+        background: var(--ds-surface-subtle);
+        border: 1px solid var(--ds-border);
+        border-radius: var(--ds-radius-md);
+        padding: 1rem 1.15rem;
+        transition: border-color var(--ds-transition), box-shadow var(--ds-transition);
+    }
+    .ds-step-card:hover {
+        border-color: var(--ds-border-strong);
+        box-shadow: var(--ds-shadow-xs);
+    }
+    .ds-diff-changed {
+        background: rgba(245, 158, 11, 0.14);
+        border-radius: 6px;
+        padding: 0.15rem 0.4rem;
+        border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+    [data-theme="dark"] .ds-diff-changed {
+        background: rgba(245, 158, 11, 0.2);
+    }
+    .ds-diff-old {
+        text-decoration: line-through;
+        color: var(--ds-rose);
+        opacity: 0.85;
+        font-size: 0.78rem;
+    }
+    .ds-diff-new {
+        color: var(--ds-emerald);
+        font-weight: 600;
+        font-size: 0.82rem;
+    }
+    .ds-split-bar {
+        display: flex;
+        height: 22px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: var(--ds-surface-hover);
+        border: 1px solid var(--ds-border);
+    }
+    .ds-split-seg {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+        font-size: 0.72rem;
+        font-weight: 700;
+        transition: width 0.25s ease;
+        white-space: nowrap;
+        overflow: hidden;
+    }
+    .ds-split-train { background: linear-gradient(90deg, #3b82f6, #2563eb); }
+    .ds-split-val { background: linear-gradient(90deg, #06b6d4, #0891b2); }
+    .ds-split-test { background: linear-gradient(90deg, #8b5cf6, #7c3aed); }
+    .ds-pill-tabs .nav-link {
+        border-radius: 12px;
+        color: var(--ds-text-secondary);
+        font-weight: 600;
+        font-size: 0.88rem;
+        padding: 0.55rem 1.05rem;
+        border: 1px solid transparent;
+        transition: all var(--ds-transition);
+    }
+    .ds-pill-tabs .nav-link:hover {
+        background: var(--ds-surface-hover);
+        color: var(--ds-text);
+    }
+    .ds-pill-tabs .nav-link.active {
+        background: var(--ds-gradient-soft);
+        color: var(--ds-blue);
+        border-color: rgba(59, 130, 246, 0.28);
+    }
+    [data-theme="dark"] .ds-pill-tabs .nav-link.active {
+        color: #60a5fa;
+    }
+</style>
+}
+
+@await Html.PartialAsync("_PageHeader", (L["cleaning.title"].Value, (string?)L["cleaning.subtitle"].Value, (string?)null, (string?)null, (string?)null))
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    @await Html.PartialAsync("_ErrorState", (L["common.errorTitle"].Value, Model.ErrorMessage, Url.Action("Index", "Cleaning", new { projectId = Model.SelectedProjectId })))
+}
+else if (Model.Projects.Count == 0)
+{
+    <div class="ds-card">
+        @await Html.PartialAsync("_EmptyState", (L["cleaning.noProjectsTitle"].Value, L["cleaning.noProjectsDesc"].Value, "bi-funnel", L["cleaning.createProject"].Value, "/Projects/Create"))
+    </div>
+}
+else
+{
+    <!-- Project Picker Toolbar -->
+    <div class="ds-toolbar">
+        <form method="get" action="/Cleaning" class="d-flex flex-wrap align-items-center gap-2">
+            <label for="cleaningProjectSelect" class="form-label mb-0 me-1 d-flex align-items-center gap-1">
+                <i class="bi bi-folder2-open text-primary"></i>
+                <span>@L["cleaning.projectLabel"]</span>
+            </label>
+            <select id="cleaningProjectSelect" name="projectId" class="form-select form-select-sm" style="min-width:240px;" onchange="this.form.submit()">
+                @foreach (var p in Model.Projects)
+                {
+                    <option value="@p.Id" selected="@(p.Id == Model.SelectedProjectId)">@p.Name (@string.Format(CultureInfo.CurrentCulture, L["cleaning.recordsCount"].Value, p.RecordCount))</option>
+                }
+            </select>
+        </form>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="ds-badge ds-badge-blue">
+                <i class="bi bi-database"></i>
+                <span id="cleaningRecordCount">@string.Format(CultureInfo.CurrentCulture, L["cleaning.recordsCount"].Value, Model.RecordCount)</span>
+            </span>
+            <span class="ds-badge ds-badge-slate">
+                <i class="bi bi-layout-three-columns"></i>
+                <span>@Model.Columns.Count</span>
+            </span>
+            <a href="/Datasets?projectId=@Model.SelectedProjectId" class="ds-btn-soft btn-sm py-1 px-2 text-decoration-none">
+                <i class="bi bi-table"></i>
+                <span>@L["nav.datasets"]</span>
+            </a>
+        </div>
+    </div>
+
+    @if (Model.RecordCount == 0)
+    {
+        <div class="alert d-flex align-items-center gap-2 mb-3" style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.28);color:var(--ds-text);border-radius:14px;">
+            <i class="bi bi-info-circle-fill text-warning"></i>
+            <span class="small">@L["cleaning.noRecordsHint"]</span>
+        </div>
+    }
+
+    <!-- Tabs -->
+    <ul class="nav ds-pill-tabs gap-2 mb-3" id="cleaningTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="tab-pipeline-btn" data-bs-toggle="pill" data-bs-target="#tab-pipeline" type="button" role="tab">
+                <i class="bi bi-sliders2-vertical me-1"></i>@L["cleaning.tabs.pipeline"]
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tab-split-btn" data-bs-toggle="pill" data-bs-target="#tab-split" type="button" role="tab">
+                <i class="bi bi-diagram-3 me-1"></i>@L["cleaning.tabs.split"]
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tab-history-btn" data-bs-toggle="pill" data-bs-target="#tab-history" type="button" role="tab">
+                <i class="bi bi-clock-history me-1"></i>@L["cleaning.tabs.history"]
+                <span class="ds-badge ds-badge-slate ms-1" id="runsCountBadge">@Model.Runs.Count</span>
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="cleaningTabContent">
+        <!-- PIPELINE TAB -->
+        <div class="tab-pane fade show active" id="tab-pipeline" role="tabpanel">
+            <div class="ds-card mb-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-1">@L["cleaning.pipeline.heading"]</h5>
+                        <p class="text-muted small mb-0">@L["cleaning.pipeline.subtitle"]</p>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="ds-btn-soft" id="btnAddFilter">
+                            <i class="bi bi-funnel text-primary"></i>
+                            <span>@L["cleaning.pipeline.addFilter"]</span>
+                        </button>
+                        <button type="button" class="ds-btn-soft" id="btnAddTransform">
+                            <i class="bi bi-magic text-info"></i>
+                            <span>@L["cleaning.pipeline.addTransform"]</span>
+                        </button>
+                        <button type="button" class="ds-btn-soft" id="btnAddDedupe">
+                            <i class="bi bi-intersect" style="color:var(--ds-purple);"></i>
+                            <span>@L["cleaning.pipeline.addDedupe"]</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="pipelineStepsList" class="d-flex flex-column gap-3 mb-3"></div>
+
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 pt-3 border-top" style="border-color:var(--ds-border)!important;">
+                    <div class="form-check form-switch m-0">
+                        <input class="form-check-input" type="checkbox" role="switch" id="chkSnapshotFirst" checked />
+                        <label class="form-check-label fw-medium small" for="chkSnapshotFirst" style="color:var(--ds-text);">
+                            @L["cleaning.actions.snapshotLabel"]
+                            <span class="d-block text-muted fw-normal" style="font-size:0.76rem;">@L["cleaning.actions.snapshotHint"]</span>
+                        </label>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="ds-btn-soft text-danger" id="btnClearSteps">
+                            <i class="bi bi-trash3"></i>
+                            <span>@L["cleaning.actions.clearSteps"]</span>
+                        </button>
+                        <button type="button" class="ds-btn-soft" id="btnPreviewPipeline">
+                            <i class="bi bi-eye"></i>
+                            <span>@L["cleaning.actions.preview"]</span>
+                        </button>
+                        <button type="button" class="ds-btn-gradient" id="btnApplyPipeline">
+                            <i class="bi bi-check2-circle"></i>
+                            <span>@L["cleaning.actions.apply"]</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Apply Success Banner (shown after Apply with optional snapshot link) -->
+            <div id="applySuccessBanner" class="d-none ds-card mb-4" style="border-color:rgba(16,185,129,0.4);background:rgba(16,185,129,0.06);">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-check-circle-fill text-success fs-5"></i>
+                        <span class="fw-semibold" id="applySuccessText"></span>
+                    </div>
+                    <a id="applyVersionLink" href="#" class="ds-btn-soft btn-sm py-1 px-3 d-none text-decoration-none">
+                        <i class="bi bi-clock-history"></i>
+                        <span>@L["cleaning.preview.viewVersion"]</span>
+                    </a>
+                </div>
+            </div>
+
+            <!-- Preview Results Panel -->
+            <div id="previewPanel" class="ds-card d-none">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-1">@L["cleaning.preview.heading"]</h5>
+                        <p class="text-muted small mb-0">@string.Format(CultureInfo.CurrentCulture, L["cleaning.preview.showing"].Value, 200)</p>
+                    </div>
+                </div>
+
+                <!-- Summary KPI Pills -->
+                <div class="row g-2 mb-3" id="previewKpis">
+                    <div class="col-6 col-sm-4 col-lg">
+                        <div class="p-3 rounded-3 border" style="background:var(--ds-surface-subtle);border-color:var(--ds-border)!important;">
+                            <div class="small text-muted fw-medium">@L["cleaning.preview.kpi.input"]</div>
+                            <div class="fs-4 fw-bold" id="kpiInput">0</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-sm-4 col-lg">
+                        <div class="p-3 rounded-3 border" style="background:rgba(16,185,129,0.08);border-color:rgba(16,185,129,0.22)!important;">
+                            <div class="small text-muted fw-medium">@L["cleaning.preview.kpi.output"]</div>
+                            <div class="fs-4 fw-bold text-success" id="kpiOutput">0</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-sm-4 col-lg">
+                        <div class="p-3 rounded-3 border" style="background:rgba(239,68,68,0.08);border-color:rgba(239,68,68,0.22)!important;">
+                            <div class="small text-muted fw-medium">@L["cleaning.preview.kpi.removed"]</div>
+                            <div class="fs-4 fw-bold text-danger" id="kpiRemoved">0</div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-sm-6 col-lg">
+                        <div class="p-3 rounded-3 border" style="background:rgba(245,158,11,0.08);border-color:rgba(245,158,11,0.24)!important;">
+                            <div class="small text-muted fw-medium">@L["cleaning.preview.kpi.modified"]</div>
+                            <div class="fs-4 fw-bold text-warning" id="kpiModified">0</div>
+                        </div>
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg">
+                        <div class="p-3 rounded-3 border" style="background:rgba(139,92,246,0.08);border-color:rgba(139,92,246,0.24)!important;">
+                            <div class="small text-muted fw-medium">@L["cleaning.preview.kpi.duplicates"]</div>
+                            <div class="fs-4 fw-bold" style="color:var(--ds-purple);" id="kpiDuplicates">0</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Diff Table -->
+                <div class="ds-table-wrap" style="max-height:540px;overflow:auto;">
+                    <table class="ds-table" id="previewDiffTable">
+                        <thead id="previewDiffHead" style="position:sticky;top:0;z-index:2;"></thead>
+                        <tbody id="previewDiffBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- SPLIT TAB -->
+        <div class="tab-pane fade" id="tab-split" role="tabpanel">
+            <div class="ds-card">
+                <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+                    <div>
+                        <h5 class="fw-bold mb-1">@L["cleaning.split.heading"]</h5>
+                        <p class="text-muted small mb-0">@L["cleaning.split.subtitle"]</p>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="ds-btn-soft btn-sm py-1 px-2" data-split-preset="0.70,0.15,0.15">@L["cleaning.split.preset70"]</button>
+                        <button type="button" class="ds-btn-soft btn-sm py-1 px-2" data-split-preset="0.80,0.10,0.10">@L["cleaning.split.preset80"]</button>
+                        <button type="button" class="ds-btn-soft btn-sm py-1 px-2" data-split-preset="0.80,0.20,0.00">@L["cleaning.split.preset80_20"]</button>
+                    </div>
+                </div>
+
+                <!-- Stacked Visual Ratio Bar -->
+                <div class="mb-4">
+                    <div class="ds-split-bar" id="splitRatioBar">
+                        <div class="ds-split-seg ds-split-train" id="segTrain" style="width:70%;">70%</div>
+                        <div class="ds-split-seg ds-split-val" id="segVal" style="width:15%;">15%</div>
+                        <div class="ds-split-seg ds-split-test" id="segTest" style="width:15%;">15%</div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2 small">
+                        <div class="d-flex flex-wrap gap-3">
+                            <span><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#3b82f6;"></span>@L["cleaning.split.train"]</span>
+                            <span><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#06b6d4;"></span>@L["cleaning.split.validation"]</span>
+                            <span><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#8b5cf6;"></span>@L["cleaning.split.test"]</span>
+                        </div>
+                        <span id="splitSumStatus" class="fw-semibold text-success">
+                            <i class="bi bi-check-circle-fill me-1"></i>@L["cleaning.split.sumValid"]
+                        </span>
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-md-4">
+                        <label for="splitTrainInput" class="form-label d-flex justify-content-between">
+                            <span>@L["cleaning.split.train"]</span>
+                            <span class="fw-bold text-primary" id="splitTrainPct">70%</span>
+                        </label>
+                        <input type="range" class="form-range" id="splitTrainRange" min="0" max="1" step="0.01" value="0.70" />
+                        <input type="number" class="form-control form-control-sm mt-1" id="splitTrainInput" min="0" max="1" step="0.01" value="0.70" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="splitValInput" class="form-label d-flex justify-content-between">
+                            <span>@L["cleaning.split.validation"]</span>
+                            <span class="fw-bold text-info" id="splitValPct">15%</span>
+                        </label>
+                        <input type="range" class="form-range" id="splitValRange" min="0" max="1" step="0.01" value="0.15" />
+                        <input type="number" class="form-control form-control-sm mt-1" id="splitValInput" min="0" max="1" step="0.01" value="0.15" />
+                    </div>
+                    <div class="col-md-4">
+                        <label for="splitTestInput" class="form-label d-flex justify-content-between">
+                            <span>@L["cleaning.split.test"]</span>
+                            <span class="fw-bold" style="color:var(--ds-purple);" id="splitTestPct">15%</span>
+                        </label>
+                        <input type="range" class="form-range" id="splitTestRange" min="0" max="1" step="0.01" value="0.15" />
+                        <input type="number" class="form-control form-control-sm mt-1" id="splitTestInput" min="0" max="1" step="0.01" value="0.15" />
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-md-4">
+                        <label for="splitSeedInput" class="form-label">@L["cleaning.split.seed"]</label>
+                        <input type="number" class="form-control" id="splitSeedInput" value="42" />
+                    </div>
+                    <div class="col-md-8">
+                        <label for="splitStratifySelect" class="form-label">@L["cleaning.split.stratify"]</label>
+                        <select class="form-select" id="splitStratifySelect">
+                            <option value="">@L["cleaning.split.noStratify"]</option>
+                            @foreach (var col in Model.Columns)
+                            {
+                                <option value="@col.Name">@(string.IsNullOrWhiteSpace(col.DisplayName) ? col.Name : col.DisplayName) (@col.DataType)</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-end">
+                    <button type="button" class="ds-btn-gradient" id="btnRunSplit">
+                        <i class="bi bi-diagram-3"></i>
+                        <span>@L["cleaning.split.runButton"]</span>
+                    </button>
+                </div>
+
+                <!-- Resulting Split Counts -->
+                <div id="splitResultPanel" class="d-none mt-4 pt-4 border-top" style="border-color:var(--ds-border)!important;">
+                    <h6 class="fw-bold mb-3">@L["cleaning.split.resultTitle"]</h6>
+                    <div class="row g-3">
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded-3 border" style="background:var(--ds-surface-subtle);border-color:var(--ds-border)!important;">
+                                <div class="small text-muted">@L["cleaning.split.total"]</div>
+                                <div class="fs-4 fw-bold" id="splitTotalCount">0</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded-3 border" style="background:rgba(59,130,246,0.08);border-color:rgba(59,130,246,0.22)!important;">
+                                <div class="small text-muted">@L["cleaning.split.train"]</div>
+                                <div class="fs-4 fw-bold text-primary" id="splitTrainCount">0</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded-3 border" style="background:rgba(6,182,212,0.08);border-color:rgba(6,182,212,0.22)!important;">
+                                <div class="small text-muted">@L["cleaning.split.validation"]</div>
+                                <div class="fs-4 fw-bold text-info" id="splitValCount">0</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="p-3 rounded-3 border" style="background:rgba(139,92,246,0.08);border-color:rgba(139,92,246,0.22)!important;">
+                                <div class="small text-muted">@L["cleaning.split.test"]</div>
+                                <div class="fs-4 fw-bold" style="color:var(--ds-purple);" id="splitTestCount">0</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- HISTORY TAB -->
+        <div class="tab-pane fade" id="tab-history" role="tabpanel">
+            <div class="ds-card">
+                <h5 class="fw-bold mb-3">@L["cleaning.history.heading"]</h5>
+                <div id="runsHistoryEmpty" class="@(Model.Runs.Count > 0 ? "d-none" : "")">
+                    @await Html.PartialAsync("_EmptyState", (L["cleaning.history.emptyTitle"].Value, L["cleaning.history.emptyDesc"].Value, "bi-clock-history", (string?)null, (string?)null))
+                </div>
+                <div id="runsHistoryTableWrap" class="ds-table-wrap @(Model.Runs.Count == 0 ? "d-none" : "")">
+                    <table class="ds-table">
+                        <thead>
+                            <tr>
+                                <th>@L["cleaning.history.col.kind"]</th>
+                                <th>@L["cleaning.history.col.input"]</th>
+                                <th>@L["cleaning.history.col.output"]</th>
+                                <th>@L["cleaning.history.col.removed"]</th>
+                                <th>@L["cleaning.history.col.modified"]</th>
+                                <th>@L["cleaning.history.col.snapshot"]</th>
+                                <th>@L["cleaning.history.col.timestamp"]</th>
+                            </tr>
+                        </thead>
+                        <tbody id="runsHistoryBody">
+                            @foreach (var run in Model.Runs)
+                            {
+                                var kindBadge = run.Kind switch
+                                {
+                                    FilterRunKind.Dedupe => "ds-badge-purple",
+                                    FilterRunKind.Split => "ds-badge-cyan",
+                                    _ => "ds-badge-blue"
+                                };
+                                <tr>
+                                    <td><span class="ds-badge @kindBadge">@run.Kind</span></td>
+                                    <td class="fw-medium">@run.InputCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                                    <td class="fw-medium text-success">@run.OutputCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                                    <td class="text-danger">@run.RemovedCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                                    <td class="text-warning">@run.ModifiedCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                                    <td>
+                                        @if (run.VersionBeforeId.HasValue)
+                                        {
+                                            <a href="/Datasets/Versions?projectId=@Model.SelectedProjectId" class="ds-badge ds-badge-emerald text-decoration-none">
+                                                <i class="bi bi-check2"></i>@L["cleaning.history.snapshotBadge"]
+                                            </a>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted small">—</span>
+                                        }
+                                    </td>
+                                    <td class="text-muted small">@run.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="cleaningConfig" class="d-none"
+         data-project-id="@Model.SelectedProjectId"
+         data-preview-url="@Url.Action("Preview", "Cleaning")"
+         data-apply-url="@Url.Action("Apply", "Cleaning")"
+         data-split-url="@Url.Action("Split", "Cleaning")"
+         data-versions-url="/Datasets/Versions?projectId=@Model.SelectedProjectId"></div>
+    <script type="application/json" id="cleaningColumnsData">@Html.Raw(columnsJson)</script>
+    <script type="application/json" id="cleaningRunsData">@Html.Raw(runsJson)</script>
+    <script type="application/json" id="cleaningI18nData">@Html.Raw(i18nJson)</script>
+}
+
+@section Scripts {
+    @if (Model.Projects.Count > 0 && string.IsNullOrWhiteSpace(Model.ErrorMessage))
+    {
+        <script src="~/js/cleaning.js" asp-append-version="true"></script>
+    }
+}

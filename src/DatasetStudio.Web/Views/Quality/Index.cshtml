@@ -1,0 +1,133 @@
+@model QualityIndexViewModel
+@{
+    ViewData["Title"] = L["quality.title"].Value;
+    string ScoreBadgeClass(double score) => score >= 85 ? "ds-badge-emerald" : score >= 65 ? "ds-badge-amber" : "ds-badge-rose";
+}
+
+@await Html.PartialAsync("_PageHeader", (L["quality.title"].Value, (string?)L["quality.subtitle"].Value, (string?)null, (string?)null, (string?)null))
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    @await Html.PartialAsync("_ErrorState", (L["common.errorTitle"].Value, Model.ErrorMessage, Url.Action("Index", "Quality", new { projectId = Model.SelectedProjectId })))
+}
+else if (Model.Projects.Count == 0)
+{
+    <div class="ds-card">
+        @await Html.PartialAsync("_EmptyState", (L["quality.noProjectsTitle"].Value, L["quality.noProjectsDesc"].Value, "bi-shield-check", L["quality.createProject"].Value, "/Projects/Create"))
+    </div>
+}
+else
+{
+    <!-- Toolbar -->
+    <div class="ds-toolbar">
+        <form method="get" action="/Quality" class="d-flex flex-wrap align-items-center gap-2">
+            <label for="qualityProjectSelect" class="form-label mb-0 me-1 d-flex align-items-center gap-1">
+                <i class="bi bi-folder2-open text-primary"></i>
+                <span>@L["quality.projectLabel"]</span>
+            </label>
+            <select id="qualityProjectSelect" name="projectId" class="form-select form-select-sm" style="min-width:240px;" onchange="this.form.submit()">
+                @foreach (var p in Model.Projects)
+                {
+                    <option value="@p.Id" selected="@(p.Id == Model.SelectedProjectId)">@p.Name (@p.RecordCount)</option>
+                }
+            </select>
+        </form>
+        <form asp-controller="Quality" asp-action="Generate" method="post" class="m-0" data-loading>
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="projectId" value="@Model.SelectedProjectId" />
+            <button type="submit" class="ds-btn-gradient">
+                <i class="bi bi-shield-plus"></i>
+                <span>@L["quality.generateButton"]</span>
+            </button>
+        </form>
+    </div>
+
+    @if (Model.Reports.Count == 0)
+    {
+        <div class="ds-card">
+            @await Html.PartialAsync("_EmptyState", (L["quality.noReportsTitle"].Value, L["quality.noReportsDesc"].Value, "bi-clipboard2-data", (string?)null, (string?)null))
+        </div>
+    }
+    else
+    {
+        @if (Model.LatestReport is not null)
+        {
+            var latest = Model.LatestReport;
+            var ratingText = latest.OverallScore >= 85
+                ? L["quality.report.rating.excellent"].Value
+                : latest.OverallScore >= 65
+                    ? L["quality.report.rating.good"].Value
+                    : L["quality.report.rating.attention"].Value;
+
+            <div class="ds-card mb-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="ds-kpi-icon ds-kpi-icon-emerald" style="width:52px;height:52px;font-size:1.5rem;">
+                            <i class="bi bi-shield-check"></i>
+                        </div>
+                        <div>
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <h5 class="fw-bold mb-0">@Model.SelectedProjectName</h5>
+                                <span class="ds-badge ds-badge-blue">@L["quality.report.latestBadge"]</span>
+                                <span class="ds-badge @ScoreBadgeClass(latest.OverallScore)">@latest.OverallScore.ToString("0.0", CultureInfo.CurrentCulture) / 100 · @ratingText</span>
+                            </div>
+                            <div class="small text-muted">
+                                @string.Format(CultureInfo.CurrentCulture, L["quality.report.recordsSummary"].Value, latest.RecordCount)
+                                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, latest.DuplicateCount, latest.DuplicatePercent.ToString("0.1", CultureInfo.CurrentCulture))
+                                · @latest.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+                            </div>
+                        </div>
+                    </div>
+                    <a href="/Quality/Report/@latest.Id" class="ds-btn-soft text-decoration-none">
+                        <i class="bi bi-box-arrow-up-right"></i>
+                        <span>@L["quality.col.view"]</span>
+                    </a>
+                </div>
+            </div>
+        }
+
+        <div class="ds-card">
+            <h5 class="fw-bold mb-3">@L["quality.historyHeading"]</h5>
+            <div class="ds-table-wrap">
+                <table class="ds-table">
+                    <thead>
+                        <tr>
+                            <th>@L["quality.col.score"]</th>
+                            <th>@L["quality.report.completeness"]</th>
+                            <th>@L["quality.report.validity"]</th>
+                            <th>@L["quality.report.uniqueness"]</th>
+                            <th>@L["quality.col.records"]</th>
+                            <th>@L["quality.col.duplicates"]</th>
+                            <th>@L["quality.col.createdAt"]</th>
+                            <th class="text-end">@L["common.actions"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in Model.Reports)
+                        {
+                            <tr>
+                                <td>
+                                    <span class="ds-badge @ScoreBadgeClass(r.OverallScore)">
+                                        @r.OverallScore.ToString("0.0", CultureInfo.CurrentCulture)
+                                    </span>
+                                </td>
+                                <td>@r.CompletenessScore.ToString("0.0", CultureInfo.CurrentCulture)%</td>
+                                <td>@r.ValidityScore.ToString("0.0", CultureInfo.CurrentCulture)%</td>
+                                <td>@r.UniquenessScore.ToString("0.0", CultureInfo.CurrentCulture)%</td>
+                                <td class="fw-medium">@r.RecordCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                                <td>@r.DuplicateCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                                <td class="text-muted small">@r.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
+                                <td class="text-end">
+                                    <a href="/Quality/Report/@r.Id" class="ds-btn-soft btn-sm py-1 px-2 text-decoration-none">
+                                        <i class="bi bi-graph-up"></i>
+                                        <span>@L["quality.col.view"]</span>
+                                    </a>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+}

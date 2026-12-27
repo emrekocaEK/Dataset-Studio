@@ -1,0 +1,56 @@
+using DatasetStudio.Application.Dtos;
+
+namespace DatasetStudio.Web.ViewModels;
+
+public sealed class DatasetsIndexViewModel
+{
+    public IReadOnlyList<DatasetListItemDto> Datasets { get; init; } = [];
+    public string? ErrorMessage { get; init; }
+
+    public int TotalDatasets => Datasets.Count;
+    public int TotalRecords => Datasets.Sum(d => d.RecordCount);
+    public int TotalRawRecords => Datasets.Sum(d => d.RawRecordCount);
+    public int TotalDuplicates => Datasets.Sum(d => d.DuplicateCount);
+}
+
+public sealed class DatasetDetailsViewModel
+{
+    public ProjectDetailDto? Project { get; init; }
+    public IReadOnlyList<ExportDto> Exports { get; init; } = [];
+    public IReadOnlyList<VersionDto> Versions { get; init; } = [];
+    public IReadOnlyList<SourceItemDto> Sources { get; init; } = [];
+    public int SourcesCount { get; init; }
+    public string ActiveTab { get; init; } = "grid";
+    public bool OpenExportModal { get; init; }
+    public string? ErrorMessage { get; init; }
+}
+
+public sealed class UpdateCellRequest
+{
+    public Guid RecordId { get; set; }
+    public string Column { get; set; } = string.Empty;
+    public string? Value { get; set; }
+}
+
+public sealed class AddRowRequest
+{
+    public Dictionary<string, string?> Values { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class BulkDeleteRequest
+{
+    public List<Guid> RecordIds { get; set; } = [];
+}
+
+public sealed class ExportFormRequest
+{
+    public string? Format { get; set; }
+    public string? SplitMode { get; set; }
+    public Guid? VersionId { get; set; }
+    public bool IncludeMetadataColumns { get; set; }
+}
+
+public sealed class CreateVersionRequest
+{
+    public string? Note { get; set; }
+}

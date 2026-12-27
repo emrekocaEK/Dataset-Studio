@@ -1,0 +1,1284 @@
+@model DatasetDetailsViewModel
+@using System.Text.Json
+@using System.Text.Json.Serialization
+@{
+    var project = Model.Project;
+    ViewData["Title"] = project?.Name ?? L["datasets.title"].Value;
+
+    string FormatBytes(long? bytes)
+    {
+        if (!bytes.HasValue || bytes.Value < 0) return "—";
+        var b = (double)bytes.Value;
+        string[] units = ["B", "KB", "MB", "GB"];
+        var idx = 0;
+        while (b >= 1024 && idx < units.Length - 1)
+        {
+            b /= 1024;
+            idx++;
+        }
+        return $"{b:0.##} {units[idx]}";
+    }
+
+    string SplitModeLabel(SplitMode mode) => mode switch
+    {
+        SplitMode.Train => L["datasets.export.splitTrain"].Value,
+        SplitMode.Validation => L["datasets.export.splitValidation"].Value,
+        SplitMode.Test => L["datasets.export.splitTest"].Value,
+        SplitMode.SeparateFilesZip => L["datasets.export.splitZip"].Value,
+        _ => L["datasets.export.splitAll"].Value
+    };
+
+    string FormatBadgeClass(ExportFormat fmt) => fmt switch
+    {
+        ExportFormat.Csv => "ds-badge-emerald",
+        ExportFormat.Jsonl => "ds-badge-blue",
+        ExportFormat.Parquet => "ds-badge-purple",
+        ExportFormat.Xlsx => "ds-badge-cyan",
+        _ => "ds-badge-slate"
+    };
+
+    string MethodBadgeClass(DiscoveryMethod m) => m switch
+    {
+        DiscoveryMethod.Tavily => "ds-badge-purple",
+        DiscoveryMethod.Firecrawl => "ds-badge-amber",
+        DiscoveryMethod.GeminiSearch => "ds-badge-blue",
+        DiscoveryMethod.Upload => "ds-badge-emerald",
+        DiscoveryMethod.Crawl => "ds-badge-cyan",
+        _ => "ds-badge-slate"
+    };
+}
+
+@section Styles {
+    <style>
+        /* Orbital Spreadsheet Aesthetic */
+        .ds-dataset-pills {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.45rem;
+            margin-top: 0.6rem;
+        }
+        .ds-dataset-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.25rem 0.65rem;
+            border-radius: 999px;
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border);
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: var(--ds-text-secondary);
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-dataset-pill i {
+            color: var(--ds-blue);
+            font-size: 0.8rem;
+        }
+
+        /* Clean Tabs */
+        .ds-tabs-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.35rem;
+            border-radius: 14px;
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border);
+            box-shadow: var(--ds-shadow-xs);
+            margin-bottom: 1rem;
+        }
+        .ds-tabs-bar .nav-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.5rem 0.95rem;
+            border-radius: 10px;
+            border: none;
+            background: transparent;
+            color: var(--ds-text-secondary);
+            font-size: 0.85rem;
+            font-weight: 600;
+            transition: all var(--ds-transition);
+        }
+        .ds-tabs-bar .nav-link:hover {
+            background: var(--ds-surface-hover);
+            color: var(--ds-text);
+        }
+        .ds-tabs-bar .nav-link.active {
+            background: var(--ds-gradient-soft);
+            color: var(--ds-blue);
+        }
+        [data-theme="dark"] .ds-tabs-bar .nav-link.active {
+            color: #60a5fa;
+        }
+        .ds-tab-count {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 0.4rem;
+            border-radius: 999px;
+            background: var(--ds-surface-subtle);
+            border: 1px solid var(--ds-border);
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: var(--ds-text-muted);
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-tabs-bar .nav-link.active .ds-tab-count {
+            background: rgba(59, 130, 246, 0.14);
+            border-color: rgba(59, 130, 246, 0.28);
+            color: var(--ds-blue);
+        }
+
+        /* Spreadsheet Card Shell */
+        .ds-sheet-shell {
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border-strong);
+            border-radius: 16px;
+            box-shadow: var(--ds-shadow-sm);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .ds-sheet-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.6rem;
+            padding: 0.75rem 0.95rem;
+            background: var(--ds-surface-subtle);
+            border-bottom: 1px solid var(--ds-border);
+        }
+        .ds-sheet-toolbar .form-control,
+        .ds-sheet-toolbar .form-select {
+            padding: 0.36rem 0.68rem;
+            font-size: 0.82rem;
+            border-radius: 9px;
+        }
+        .ds-sheet-search {
+            position: relative;
+            width: 250px;
+            max-width: 100%;
+        }
+        .ds-sheet-search i {
+            position: absolute;
+            left: 0.68rem;
+            top: 50%;
+            transform: translateY(-50%);
+            font-size: 0.82rem;
+            color: var(--ds-text-muted);
+            pointer-events: none;
+        }
+        .ds-sheet-search input {
+            padding-left: 2rem !important;
+        }
+        .ds-tool-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            padding: 0.36rem 0.72rem;
+            border-radius: 9px;
+            border: 1px solid var(--ds-border-strong);
+            background: var(--ds-surface);
+            color: var(--ds-text-secondary);
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all var(--ds-transition);
+            white-space: nowrap;
+        }
+        .ds-tool-btn:hover {
+            background: var(--ds-surface-hover);
+            color: var(--ds-text);
+        }
+        .ds-tool-btn.active {
+            background: rgba(245, 158, 11, 0.14);
+            border-color: rgba(245, 158, 11, 0.45);
+            color: #b45309;
+        }
+        [data-theme="dark"] .ds-tool-btn.active {
+            color: #fbbf24;
+        }
+        .ds-tool-btn-primary {
+            background: var(--ds-gradient);
+            border-color: transparent;
+            color: #ffffff !important;
+            box-shadow: 0 3px 10px -3px rgba(59, 130, 246, 0.5);
+        }
+        .ds-tool-btn-primary:hover {
+            opacity: 0.94;
+            color: #ffffff;
+        }
+        .ds-tool-btn-danger {
+            background: rgba(239, 68, 68, 0.12);
+            border-color: rgba(239, 68, 68, 0.35);
+            color: #dc2626;
+        }
+        [data-theme="dark"] .ds-tool-btn-danger {
+            color: #f87171;
+        }
+        .ds-tool-btn-danger:hover {
+            background: rgba(239, 68, 68, 0.2);
+        }
+
+        /* Spreadsheet Scroll Viewport */
+        .ds-sheet-viewport {
+            position: relative;
+            width: 100%;
+            overflow: auto;
+            max-height: calc(100vh - 335px);
+            min-height: 360px;
+            background: var(--ds-surface);
+        }
+
+        .ds-grid-table {
+            width: max-content;
+            min-width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 0.825rem;
+            table-layout: auto;
+        }
+
+        /* Sticky Header Row */
+        .ds-grid-table thead tr.ds-grid-header-row th {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            background: var(--ds-surface-subtle);
+            color: var(--ds-text);
+            font-size: 0.76rem;
+            font-weight: 650;
+            padding: 0;
+            border-bottom: 1px solid var(--ds-border-strong);
+            border-right: 1px solid var(--ds-border);
+            white-space: nowrap;
+            user-select: none;
+        }
+        .ds-grid-th-btn {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.45rem;
+            width: 100%;
+            padding: 0.56rem 0.7rem;
+            background: transparent;
+            border: none;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+            text-align: left;
+            transition: background var(--ds-transition);
+        }
+        .ds-grid-th-btn:hover {
+            background: var(--ds-surface-hover);
+        }
+        .ds-grid-th-btn.sorted {
+            color: var(--ds-blue);
+            background: rgba(59, 130, 246, 0.06);
+        }
+        .ds-col-type-icon {
+            font-size: 0.78rem;
+            color: var(--ds-text-muted);
+            flex-shrink: 0;
+        }
+        .ds-sort-icon {
+            font-size: 0.72rem;
+            opacity: 0.45;
+            flex-shrink: 0;
+        }
+        .ds-grid-th-btn.sorted .ds-sort-icon {
+            opacity: 1;
+            color: var(--ds-blue);
+        }
+
+        /* Sticky Filter Row */
+        .ds-grid-table thead tr.ds-grid-filter-row th {
+            position: sticky;
+            top: 35px;
+            z-index: 19;
+            background: var(--ds-surface);
+            padding: 0.28rem 0.38rem;
+            border-bottom: 1px solid var(--ds-border-strong);
+            border-right: 1px solid var(--ds-border);
+        }
+        .ds-grid-filter-input {
+            width: 100%;
+            min-width: 96px;
+            padding: 0.22rem 0.45rem;
+            font-size: 0.74rem;
+            border-radius: 6px;
+            border: 1px solid var(--ds-border);
+            background: var(--ds-surface-subtle);
+            color: var(--ds-text);
+            outline: none;
+            transition: border-color var(--ds-transition), box-shadow var(--ds-transition);
+        }
+        .ds-grid-filter-input:focus {
+            background: var(--ds-surface);
+            border-color: var(--ds-blue);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.16);
+        }
+
+        /* Sticky Left Gutter (Checkbox + Inspect) */
+        .ds-grid-sticky-check {
+            position: sticky !important;
+            left: 0;
+            z-index: 25 !important;
+            width: 40px;
+            min-width: 40px;
+            max-width: 40px;
+            text-align: center;
+            background: var(--ds-surface-subtle);
+        }
+        .ds-grid-sticky-inspect {
+            position: sticky !important;
+            left: 40px;
+            z-index: 24 !important;
+            width: 44px;
+            min-width: 44px;
+            max-width: 44px;
+            text-align: center;
+            background: var(--ds-surface-subtle);
+        }
+        .ds-grid-table tbody td.ds-grid-sticky-check,
+        .ds-grid-table tbody td.ds-grid-sticky-inspect {
+            z-index: 5 !important;
+            background: var(--ds-surface);
+        }
+
+        /* Body Cells */
+        .ds-grid-table tbody td {
+            padding: 0.46rem 0.68rem;
+            border-bottom: 1px solid var(--ds-border);
+            border-right: 1px solid var(--ds-border);
+            color: var(--ds-text);
+            max-width: 280px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            vertical-align: middle;
+            transition: background-color 0.12s ease;
+        }
+        .ds-grid-table tbody tr:hover td {
+            background: var(--ds-surface-hover);
+        }
+        .ds-grid-table tbody tr.ds-row-selected td {
+            background: rgba(59, 130, 246, 0.08);
+        }
+        [data-theme="dark"] .ds-grid-table tbody tr.ds-row-selected td {
+            background: rgba(59, 130, 246, 0.18);
+        }
+        .ds-grid-table tbody tr.ds-row-duplicate td.ds-grid-sticky-check {
+            box-shadow: inset 3px 0 0 #f59e0b;
+        }
+        .ds-grid-cell-editable {
+            cursor: cell;
+        }
+        .ds-grid-cell-editable:hover {
+            box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.35);
+        }
+        .ds-grid-cell-editing {
+            padding: 0 !important;
+            overflow: visible !important;
+            box-shadow: inset 0 0 0 2px var(--ds-blue) !important;
+            background: var(--ds-surface) !important;
+        }
+        .ds-inline-editor {
+            width: 100%;
+            min-width: 120px;
+            height: 34px;
+            border: none;
+            outline: none;
+            background: var(--ds-surface);
+            color: var(--ds-text);
+            padding: 0 0.6rem;
+            font-size: 0.825rem;
+            font-family: inherit;
+        }
+        .ds-cell-num {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-cell-empty {
+            color: var(--ds-text-muted);
+            opacity: 0.55;
+        }
+        .ds-cell-flash-ok {
+            animation: ds-flash-ok 0.85s ease;
+        }
+        .ds-cell-flash-err {
+            animation: ds-flash-err 0.95s ease;
+        }
+        @@keyframes ds-flash-ok {
+            0% { background-color: rgba(16, 185, 129, 0.32); }
+            100% { background-color: transparent; }
+        }
+        @@keyframes ds-flash-err {
+            0% { background-color: rgba(239, 68, 68, 0.32); }
+            100% { background-color: transparent; }
+        }
+
+        .ds-row-inspect-btn {
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--ds-text-muted);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.82rem;
+            cursor: pointer;
+            transition: all var(--ds-transition);
+        }
+        .ds-row-inspect-btn:hover {
+            background: rgba(59, 130, 246, 0.12);
+            color: var(--ds-blue);
+            border-color: rgba(59, 130, 246, 0.25);
+        }
+
+        /* Sheet Footer Pagination */
+        .ds-sheet-footer {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding: 0.62rem 0.95rem;
+            background: var(--ds-surface-subtle);
+            border-top: 1px solid var(--ds-border);
+            font-size: 0.8rem;
+            color: var(--ds-text-muted);
+        }
+        .ds-page-btn {
+            min-width: 30px;
+            height: 30px;
+            padding: 0 0.5rem;
+            border-radius: 8px;
+            border: 1px solid var(--ds-border);
+            background: var(--ds-surface);
+            color: var(--ds-text-secondary);
+            font-size: 0.78rem;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all var(--ds-transition);
+        }
+        .ds-page-btn:hover:not(:disabled) {
+            background: var(--ds-surface-hover);
+            color: var(--ds-text);
+            border-color: var(--ds-border-strong);
+        }
+        .ds-page-btn.active {
+            background: var(--ds-blue);
+            border-color: var(--ds-blue);
+            color: #ffffff;
+        }
+        .ds-page-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+
+        /* Column visibility dropdown */
+        .ds-colvis-menu {
+            max-height: 320px;
+            overflow-y: auto;
+            min-width: 220px;
+            padding: 0.5rem;
+            border-radius: 14px;
+        }
+
+        /* Compare Drawer Backdrop & Diff */
+        .ds-drawer-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.35);
+            backdrop-filter: blur(2px);
+            z-index: 1050;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.22s ease;
+        }
+        .ds-drawer-backdrop.open {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .ds-diff-changed td {
+            background: rgba(245, 158, 11, 0.08);
+        }
+        [data-theme="dark"] .ds-diff-changed td {
+            background: rgba(245, 158, 11, 0.14);
+        }
+        .ds-diff-val {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 0.78rem;
+            word-break: break-word;
+            white-space: pre-wrap;
+        }
+        .ds-tabular {
+            font-variant-numeric: tabular-nums;
+        }
+    </style>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage) || project is null)
+{
+    <div class="mb-3">
+        <a href="/Datasets" class="ds-btn-soft text-decoration-none">
+            <i class="bi bi-arrow-left"></i>
+            <span>@L["datasets.details.backToList"]</span>
+        </a>
+    </div>
+    <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage ?? L["datasets.details.notFound"].Value, "/Datasets")' />
+}
+else
+{
+    var configPayload = new
+    {
+        projectId = project.Id,
+        projectName = project.Name,
+        activeTab = Model.ActiveTab,
+        openExportModal = Model.OpenExportModal,
+        initialSourcesCount = Model.Sources.Count,
+        columns = project.Columns,
+        i18n = new
+        {
+            filterPlaceholder = L["datasets.grid.filterPlaceholder"].Value,
+            selectAll = L["datasets.grid.selectAll"].Value,
+            showAllColumns = L["datasets.grid.showAllColumns"].Value,
+            recordsPill = L["datasets.details.recordsPill"].Value,
+            versionsPill = L["datasets.details.versionsPill"].Value,
+            selectRow = L["datasets.grid.selectRow"].Value,
+            inspectRow = L["datasets.grid.inspectRow"].Value,
+            colSplit = L["datasets.grid.colSplit"].Value,
+            colFlags = L["datasets.grid.colFlags"].Value,
+            duplicateChip = L["datasets.grid.duplicateChip"].Value,
+            emptyValue = L["datasets.grid.emptyValue"].Value,
+            showingRange = L["datasets.grid.showingRange"].Value,
+            showingZero = L["datasets.grid.showingZero"].Value,
+            activeFilters = L["datasets.grid.activeFilters"].Value,
+            clearFilters = L["datasets.grid.clearFilters"].Value,
+            bulkDelete = L["datasets.grid.bulkDelete"].Value,
+            bulkDeleteCount = L["datasets.grid.bulkDeleteCount"].Value,
+            bulkDeleteTitle = L["datasets.grid.bulkDeleteTitle"].Value,
+            bulkDeleteConfirm = L["datasets.grid.bulkDeleteConfirm"].Value,
+            bulkDeleteSuccess = L["datasets.grid.bulkDeleteSuccess"].Value,
+            bulkDeleteError = L["datasets.grid.bulkDeleteError"].Value,
+            cellSaved = L["datasets.grid.cellSaved"].Value,
+            cellSaveError = L["datasets.grid.cellSaveError"].Value,
+            rowAdded = L["datasets.grid.rowAdded"].Value,
+            rowAddError = L["datasets.grid.rowAddError"].Value,
+            emptyTitle = L["datasets.grid.emptyTitle"].Value,
+            emptyDescription = L["datasets.grid.emptyDescription"].Value,
+            emptyNoRowsTitle = L["datasets.grid.emptyNoRowsTitle"].Value,
+            emptyNoRowsDescription = L["datasets.grid.emptyNoRowsDescription"].Value,
+            addRow = L["datasets.grid.addRow"].Value,
+            loadError = L["datasets.grid.loadError"].Value,
+            retry = L["common.retry"].Value,
+            cancel = L["common.cancel"].Value,
+            confirm = L["common.confirm"].Value,
+            deleteText = L["common.delete"].Value,
+            splitNone = L["datasets.grid.splitNone"].Value,
+            splitTrain = L["datasets.grid.splitTrain"].Value,
+            splitValidation = L["datasets.grid.splitValidation"].Value,
+            splitTest = L["datasets.grid.splitTest"].Value,
+            compareManual = L["datasets.compare.manualRecord"].Value,
+            compareChanged = L["datasets.compare.changedSummary"].Value,
+            compareNoChanges = L["datasets.compare.noChanges"].Value,
+            compareColColumn = L["datasets.compare.colColumn"].Value,
+            compareColRaw = L["datasets.compare.colRaw"].Value,
+            compareColProcessed = L["datasets.compare.colProcessed"].Value,
+            compareChangedBadge = L["datasets.compare.changedBadge"].Value,
+            compareSourceUrl = L["datasets.compare.sourceUrl"].Value,
+            compareExtractor = L["datasets.compare.extractor"].Value,
+            compareLoadError = L["datasets.compare.loadError"].Value,
+            boolUnset = L["datasets.addRow.boolUnset"].Value,
+            boolTrue = L["datasets.addRow.boolTrue"].Value,
+            boolFalse = L["datasets.addRow.boolFalse"].Value,
+            catPlaceholder = L["datasets.addRow.catPlaceholder"].Value,
+            exportSuccess = L["datasets.export.success"].Value,
+            exportError = L["datasets.export.error"].Value,
+            exportsLive = L["datasets.exports.live"].Value,
+            exportsEmptyTitle = L["datasets.exports.emptyTitle"].Value,
+            exportsEmptyDescription = L["datasets.exports.emptyDescription"].Value,
+            exportsLoadError = L["datasets.exports.loadError"].Value,
+            download = L["common.download"].Value,
+            splitAllMode = L["datasets.export.splitAll"].Value,
+            splitTrainMode = L["datasets.export.splitTrain"].Value,
+            splitValidationMode = L["datasets.export.splitValidation"].Value,
+            splitTestMode = L["datasets.export.splitTest"].Value,
+            splitZipMode = L["datasets.export.splitZip"].Value,
+            liveDataset = L["datasets.export.liveDataset"].Value,
+            versionCreateSuccess = L["datasets.versions.createSuccess"].Value,
+            versionCreateError = L["datasets.versions.createError"].Value,
+            versionRestore = L["datasets.versions.restore"].Value,
+            versionRestoreTitle = L["datasets.versions.restoreTitle"].Value,
+            versionRestoreConfirm = L["datasets.versions.restoreConfirm"].Value,
+            versionRestoreSuccess = L["datasets.versions.restoreSuccess"].Value,
+            versionRestoreError = L["datasets.versions.restoreError"].Value,
+            versionNoNote = L["datasets.versions.noNote"].Value,
+            versionEmptyTitle = L["datasets.versions.emptyTitle"].Value,
+            versionEmptyDescription = L["datasets.versions.emptyDescription"].Value,
+            sourcesEmptyTitle = L["datasets.sources.emptyTitle"].Value,
+            sourcesEmptyDescription = L["datasets.sources.emptyDescription"].Value,
+            sourcesLoadError = L["datasets.sources.loadError"].Value,
+            sourcesDownloadRaw = L["datasets.sources.downloadRaw"].Value,
+            sourcesShowingCount = L["datasets.sources.showingCount"].Value
+        }
+    };
+    var cfgJsonOpts = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    <!-- Header -->
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
+        <div class="min-w-0">
+            <a href="/Datasets" class="small fw-semibold text-muted d-inline-flex align-items-center gap-1 mb-1 text-decoration-none">
+                <i class="bi bi-arrow-left"></i>
+                <span>@L["datasets.details.backToList"]</span>
+            </a>
+            <h1 class="ds-page-title text-truncate">@project.Name</h1>
+            @if (!string.IsNullOrWhiteSpace(project.Topic) || !string.IsNullOrWhiteSpace(project.Description))
+            {
+                <p class="ds-page-subtitle">@(string.IsNullOrWhiteSpace(project.Topic) ? project.Description : project.Topic)</p>
+            }
+            <div class="ds-dataset-pills">
+                <span class="ds-dataset-pill" id="ds-pill-records">
+                    <i class="bi bi-table"></i>
+                    <span>@L["datasets.details.recordsPill", project.RecordCount.ToString("N0")]</span>
+                </span>
+                <span class="ds-dataset-pill">
+                    <i class="bi bi-layers"></i>
+                    <span>@L["datasets.details.rawPill", project.RawRecordCount.ToString("N0")]</span>
+                </span>
+                <span class="ds-dataset-pill" id="ds-pill-versions">
+                    <i class="bi bi-clock-history"></i>
+                    <span>@L["datasets.details.versionsPill", Model.Versions.Count]</span>
+                </span>
+                <span class="ds-dataset-pill">
+                    <i class="bi bi-globe2"></i>
+                    <span>@L["datasets.details.sourcesPill", Model.SourcesCount]</span>
+                </span>
+                <span class="ds-dataset-pill">
+                    <i class="bi bi-layout-three-columns"></i>
+                    <span>@L["datasets.details.columnsPill", project.Columns.Count]</span>
+                </span>
+            </div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <a href="/Cleaning?projectId=@project.Id" class="ds-btn-soft text-decoration-none">
+                <i class="bi bi-funnel"></i>
+                <span>@L["datasets.details.actionCleaning"]</span>
+            </a>
+            <a href="/Quality?projectId=@project.Id" class="ds-btn-soft text-decoration-none">
+                <i class="bi bi-shield-check"></i>
+                <span>@L["datasets.details.actionQuality"]</span>
+            </a>
+            <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#dsExportModal">
+                <i class="bi bi-download"></i>
+                <span>@L["datasets.details.actionExport"]</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <ul class="nav ds-tabs-bar" id="dsDatasetTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(Model.ActiveTab == "grid" ? "active" : "")" id="tab-grid-btn"
+                    data-bs-toggle="tab" data-bs-target="#tab-grid" type="button" role="tab" data-tab-name="grid">
+                <i class="bi bi-table"></i>
+                <span>@L["datasets.tabs.grid"]</span>
+                <span class="ds-tab-count" id="ds-tab-count-grid">@project.RecordCount</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(Model.ActiveTab == "exports" ? "active" : "")" id="tab-exports-btn"
+                    data-bs-toggle="tab" data-bs-target="#tab-exports" type="button" role="tab" data-tab-name="exports">
+                <i class="bi bi-file-earmark-arrow-down"></i>
+                <span>@L["datasets.tabs.exports"]</span>
+                <span class="ds-tab-count" id="ds-tab-count-exports">@Model.Exports.Count</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(Model.ActiveTab == "versions" ? "active" : "")" id="tab-versions-btn"
+                    data-bs-toggle="tab" data-bs-target="#tab-versions" type="button" role="tab" data-tab-name="versions">
+                <i class="bi bi-clock-history"></i>
+                <span>@L["datasets.tabs.versions"]</span>
+                <span class="ds-tab-count" id="ds-tab-count-versions">@Model.Versions.Count</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(Model.ActiveTab == "sources" ? "active" : "")" id="tab-sources-btn"
+                    data-bs-toggle="tab" data-bs-target="#tab-sources" type="button" role="tab" data-tab-name="sources">
+                <i class="bi bi-globe2"></i>
+                <span>@L["datasets.tabs.sources"]</span>
+                <span class="ds-tab-count" id="ds-tab-count-sources">@Model.SourcesCount</span>
+            </button>
+        </li>
+    </ul>
+
+    <div id="ds-grid-root" class="tab-content" data-project-id="@project.Id">
+        <!-- TAB 1: DATA GRID -->
+        <div class="tab-pane fade @(Model.ActiveTab == "grid" ? "show active" : "")" id="tab-grid" role="tabpanel">
+            @if (project.Columns.Count == 0)
+            {
+                <div class="ds-card mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
+                    <div class="d-flex align-items-center gap-2 text-muted small">
+                        <i class="bi bi-info-circle text-primary fs-5"></i>
+                        <span>@L["datasets.grid.noSchemaWarning"]</span>
+                    </div>
+                    <a href="/Projects/Details/@project.Id" class="ds-btn-soft py-1 px-3 text-decoration-none small">
+                        <i class="bi bi-gear"></i>
+                        <span>@L["datasets.grid.defineSchema"]</span>
+                    </a>
+                </div>
+            }
+
+            <div class="ds-sheet-shell">
+                <!-- Spreadsheet Toolbar -->
+                <div class="ds-sheet-toolbar">
+                    <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+                        <div class="ds-sheet-search">
+                            <i class="bi bi-search"></i>
+                            <input type="search" id="ds-grid-search" class="form-control"
+                                   placeholder="@L["datasets.grid.searchPlaceholder"]"
+                                   aria-label="@L["datasets.grid.searchPlaceholder"]" />
+                        </div>
+
+                        <select id="ds-grid-split" class="form-select" style="width:auto;min-width:138px;" aria-label="@L["datasets.grid.colSplit"]">
+                            <option value="">@L["datasets.grid.splitAll"]</option>
+                            <option value="None">@L["datasets.grid.splitNone"]</option>
+                            <option value="Train">@L["datasets.grid.splitTrain"]</option>
+                            <option value="Validation">@L["datasets.grid.splitValidation"]</option>
+                            <option value="Test">@L["datasets.grid.splitTest"]</option>
+                        </select>
+
+                        <button type="button" id="ds-grid-duplicates-btn" class="ds-tool-btn" aria-pressed="false">
+                            <i class="bi bi-copy"></i>
+                            <span>@L["datasets.grid.duplicatesOnly"]</span>
+                        </button>
+
+                        <div class="dropdown">
+                            <button type="button" class="ds-tool-btn dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                                <i class="bi bi-layout-three-columns"></i>
+                                <span>@L["datasets.grid.columns"]</span>
+                            </button>
+                            <div class="dropdown-menu ds-colvis-menu shadow-lg border-0" id="ds-grid-colvis-menu"></div>
+                        </div>
+
+                        <button type="button" id="ds-grid-clear-filters" class="ds-tool-btn d-none" style="color:var(--ds-blue);border-color:rgba(59,130,246,0.35);">
+                            <i class="bi bi-x-circle"></i>
+                            <span id="ds-grid-clear-label">@L["datasets.grid.clearFilters"]</span>
+                        </button>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button type="button" id="ds-grid-bulk-delete" class="ds-tool-btn ds-tool-btn-danger d-none">
+                            <i class="bi bi-trash3"></i>
+                            <span id="ds-grid-bulk-delete-label">@L["datasets.grid.bulkDelete"]</span>
+                        </button>
+
+                        <button type="button" id="ds-grid-add-row" class="ds-tool-btn ds-tool-btn-primary" data-bs-toggle="modal" data-bs-target="#dsAddRowModal">
+                            <i class="bi bi-plus-lg"></i>
+                            <span>@L["datasets.grid.addRow"]</span>
+                        </button>
+
+                        <a id="ds-grid-download-csv" href="/Datasets/DownloadCsv/@project.Id" class="ds-tool-btn text-decoration-none">
+                            <i class="bi bi-filetype-csv"></i>
+                            <span>@L["datasets.grid.downloadCsv"]</span>
+                        </a>
+
+                        <button type="button" id="ds-grid-refresh" class="ds-tool-btn" title="@L["common.refresh"]" aria-label="@L["common.refresh"]">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
+
+                        <select id="ds-grid-pagesize" class="form-select" style="width:auto;" aria-label="Page size">
+                            <option value="50" selected>@L["datasets.grid.pageSize", 50]</option>
+                            <option value="100">@L["datasets.grid.pageSize", 100]</option>
+                            <option value="500">@L["datasets.grid.pageSize", 500]</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Grid Hint Strip -->
+                <div class="px-3 py-1 d-flex align-items-center justify-content-between small text-muted"
+                     style="background:var(--ds-surface);border-bottom:1px solid var(--ds-border);font-size:0.74rem;">
+                    <span><i class="bi bi-pencil-square me-1 opacity-75"></i>@L["datasets.grid.doubleClickHint"]</span>
+                    <span id="ds-grid-active-info" class="fw-semibold text-primary d-none"></span>
+                </div>
+
+                <!-- Spreadsheet Viewport -->
+                <div class="ds-sheet-viewport" id="ds-grid-viewport">
+                    <table class="ds-grid-table" id="ds-grid-table">
+                        <thead id="ds-grid-thead"></thead>
+                        <tbody id="ds-grid-tbody"></tbody>
+                    </table>
+                    <div id="ds-grid-state" class="d-none"></div>
+                </div>
+
+                <!-- Pagination Footer -->
+                <div class="ds-sheet-footer">
+                    <div class="d-flex align-items-center gap-2">
+                        <span id="ds-grid-range" class="ds-tabular fw-medium">@L["datasets.grid.showingZero"]</span>
+                    </div>
+                    <div class="d-flex align-items-center gap-1" id="ds-grid-pagination"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 2: EXPORTS -->
+        <div class="tab-pane fade @(Model.ActiveTab == "exports" ? "show active" : "")" id="tab-exports" role="tabpanel">
+            <div class="ds-card">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0">@L["datasets.exports.title"]</h5>
+                        <div class="small text-muted">@L["datasets.exports.subtitle"]</div>
+                    </div>
+                    <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#dsExportModal">
+                        <i class="bi bi-plus-lg"></i>
+                        <span>@L["datasets.exports.newExport"]</span>
+                    </button>
+                </div>
+
+                <div id="ds-exports-container">
+                    @if (Model.Exports.Count == 0)
+                    {
+                        <div class="ds-empty py-5" id="ds-exports-empty">
+                            <div class="ds-empty-icon"><i class="bi bi-file-earmark-arrow-down"></i></div>
+                            <h5>@L["datasets.exports.emptyTitle"]</h5>
+                            <p>@L["datasets.exports.emptyDescription"]</p>
+                        </div>
+                        <div class="ds-table-wrap d-none" id="ds-exports-table-wrap">
+                            <table class="ds-table align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>@L["datasets.exports.colFormat"]</th>
+                                        <th>@L["datasets.exports.colSplitMode"]</th>
+                                        <th>@L["datasets.exports.colSource"]</th>
+                                        <th class="text-end">@L["datasets.exports.colRecords"]</th>
+                                        <th class="text-end">@L["datasets.exports.colSize"]</th>
+                                        <th>@L["datasets.exports.colCreated"]</th>
+                                        <th class="text-end">@L["datasets.exports.colActions"]</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ds-exports-tbody"></tbody>
+                            </table>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="ds-empty py-5 d-none" id="ds-exports-empty">
+                            <div class="ds-empty-icon"><i class="bi bi-file-earmark-arrow-down"></i></div>
+                            <h5>@L["datasets.exports.emptyTitle"]</h5>
+                            <p>@L["datasets.exports.emptyDescription"]</p>
+                        </div>
+                        <div class="ds-table-wrap" id="ds-exports-table-wrap">
+                            <table class="ds-table align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>@L["datasets.exports.colFormat"]</th>
+                                        <th>@L["datasets.exports.colSplitMode"]</th>
+                                        <th>@L["datasets.exports.colSource"]</th>
+                                        <th class="text-end">@L["datasets.exports.colRecords"]</th>
+                                        <th class="text-end">@L["datasets.exports.colSize"]</th>
+                                        <th>@L["datasets.exports.colCreated"]</th>
+                                        <th class="text-end">@L["datasets.exports.colActions"]</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="ds-exports-tbody">
+                                    @foreach (var exp in Model.Exports)
+                                    {
+                                        var versionObj = exp.VersionId.HasValue ? Model.Versions.FirstOrDefault(v => v.Id == exp.VersionId.Value) : null;
+                                        <tr>
+                                            <td><span class="ds-badge @FormatBadgeClass(exp.Format)">@exp.Format.ToString().ToUpperInvariant()</span></td>
+                                            <td>@SplitModeLabel(exp.SplitMode)</td>
+                                            <td>
+                                                @if (versionObj is not null)
+                                                {
+                                                    <span class="ds-badge ds-badge-slate">v@(versionObj.Number)</span>
+                                                }
+                                                else if (exp.VersionId.HasValue)
+                                                {
+                                                    <span class="ds-badge ds-badge-slate">Snapshot</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="ds-badge ds-badge-emerald">@L["datasets.exports.live"]</span>
+                                                }
+                                            </td>
+                                            <td class="text-end ds-tabular fw-semibold">@exp.RecordCount.ToString("N0")</td>
+                                            <td class="text-end ds-tabular text-muted">@FormatBytes(exp.FileSize)</td>
+                                            <td class="small text-muted text-nowrap">@exp.CreatedAt.ToLocalTime().ToString("g")</td>
+                                            <td class="text-end">
+                                                <a href="/Datasets/DownloadExport/@exp.Id" class="ds-btn-soft py-1 px-2 text-decoration-none" style="font-size:0.78rem;border-radius:9px;">
+                                                    <i class="bi bi-download"></i>
+                                                    <span>@L["common.download"]</span>
+                                                </a>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 3: VERSIONS -->
+        <div class="tab-pane fade @(Model.ActiveTab == "versions" ? "show active" : "")" id="tab-versions" role="tabpanel">
+            <div class="ds-card">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0">@L["datasets.versions.title"]</h5>
+                        <div class="small text-muted">@L["datasets.versions.subtitle"]</div>
+                    </div>
+                    <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#dsVersionModal">
+                        <i class="bi bi-camera"></i>
+                        <span>@L["datasets.versions.createButton"]</span>
+                    </button>
+                </div>
+
+                <div class="ds-empty py-5 @(Model.Versions.Count == 0 ? "" : "d-none")" id="ds-versions-empty">
+                    <div class="ds-empty-icon"><i class="bi bi-clock-history"></i></div>
+                    <h5>@L["datasets.versions.emptyTitle"]</h5>
+                    <p>@L["datasets.versions.emptyDescription"]</p>
+                </div>
+
+                <div class="ds-table-wrap @(Model.Versions.Count == 0 ? "d-none" : "")" id="ds-versions-table-wrap">
+                    <table class="ds-table align-middle">
+                        <thead>
+                            <tr>
+                                <th>@L["datasets.versions.colVersion"]</th>
+                                <th class="text-end">@L["datasets.versions.colRecords"]</th>
+                                <th>@L["datasets.versions.colNote"]</th>
+                                <th>@L["datasets.versions.colCreated"]</th>
+                                <th class="text-end">@L["datasets.versions.colActions"]</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ds-versions-tbody">
+                            @foreach (var v in Model.Versions.OrderByDescending(x => x.Number))
+                            {
+                                <tr>
+                                    <td><span class="ds-badge ds-badge-blue">v@(v.Number)</span></td>
+                                    <td class="text-end ds-tabular fw-semibold">@v.RecordCount.ToString("N0")</td>
+                                    <td class="text-muted">@(string.IsNullOrWhiteSpace(v.Note) ? L["datasets.versions.noNote"].Value : v.Note)</td>
+                                    <td class="small text-muted text-nowrap">@v.CreatedAt.ToLocalTime().ToString("g")</td>
+                                    <td class="text-end">
+                                        <div class="d-inline-flex align-items-center gap-1">
+                                            <button type="button" class="ds-btn-soft py-1 px-2" style="font-size:0.78rem;border-radius:9px;"
+                                                    data-ds-restore-version="@v.Id" data-ds-version-number="@v.Number">
+                                                <i class="bi bi-arrow-counterclockwise"></i>
+                                                <span>@L["datasets.versions.restore"]</span>
+                                            </button>
+                                            <a href="/Datasets/DownloadVersion/@v.Id" class="ds-btn-soft py-1 px-2 text-decoration-none" style="font-size:0.78rem;border-radius:9px;">
+                                                <i class="bi bi-download"></i>
+                                                <span>.jsonl.gz</span>
+                                            </a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 4: SOURCES -->
+        <div class="tab-pane fade @(Model.ActiveTab == "sources" ? "show active" : "")" id="tab-sources" role="tabpanel">
+            <div class="ds-card">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0">@L["datasets.sources.title"]</h5>
+                        <div class="small text-muted">@L["datasets.sources.subtitle"]</div>
+                    </div>
+                    <button type="button" id="ds-sources-refresh" class="ds-btn-soft py-1 px-3">
+                        <i class="bi bi-arrow-clockwise"></i>
+                        <span>@L["common.refresh"]</span>
+                    </button>
+                </div>
+
+                <div class="ds-empty py-5 @(Model.Sources.Count == 0 ? "" : "d-none")" id="ds-sources-empty">
+                    <div class="ds-empty-icon"><i class="bi bi-globe2"></i></div>
+                    <h5>@L["datasets.sources.emptyTitle"]</h5>
+                    <p>@L["datasets.sources.emptyDescription"]</p>
+                </div>
+
+                <div class="ds-table-wrap @(Model.Sources.Count == 0 ? "d-none" : "")" id="ds-sources-table-wrap">
+                    <table class="ds-table align-middle">
+                        <thead>
+                            <tr>
+                                <th>@L["datasets.sources.colUrl"]</th>
+                                <th>@L["datasets.sources.colMethod"]</th>
+                                <th>@L["datasets.sources.colStatus"]</th>
+                                <th>@L["datasets.sources.colKind"]</th>
+                                <th class="text-end">@L["datasets.sources.colAttempts"]</th>
+                                <th class="text-end">@L["datasets.sources.colRecords"]</th>
+                                <th>@L["datasets.sources.colHttpSize"]</th>
+                                <th class="text-end">@L["datasets.sources.colActions"]</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ds-sources-tbody">
+                            @foreach (var src in Model.Sources)
+                            {
+                                <tr>
+                                    <td style="max-width:340px;">
+                                        <div class="text-truncate fw-medium">
+                                            @if (Uri.TryCreate(src.Url, UriKind.Absolute, out var uri) && (uri.Scheme == "http" || uri.Scheme == "https"))
+                                            {
+                                                <a href="@src.Url" target="_blank" rel="noopener noreferrer" class="text-decoration-none">
+                                                    @(string.IsNullOrWhiteSpace(src.Title) ? src.Url : src.Title)
+                                                    <i class="bi bi-box-arrow-up-right ms-1 small opacity-75"></i>
+                                                </a>
+                                            }
+                                            else
+                                            {
+                                                <span>@(string.IsNullOrWhiteSpace(src.Title) ? src.Url : src.Title)</span>
+                                            }
+                                        </div>
+                                        <div class="small text-muted text-truncate">@src.Domain</div>
+                                    </td>
+                                    <td><span class="ds-badge @MethodBadgeClass(src.DiscoveryMethod)">@src.DiscoveryMethod</span></td>
+                                    <td><partial name="_StatusBadge" model="src.Status" /></td>
+                                    <td><span class="ds-badge ds-badge-slate">@src.DocumentKind</span></td>
+                                    <td class="text-end ds-tabular text-muted">@src.Attempts</td>
+                                    <td class="text-end ds-tabular fw-semibold">@src.RecordCount</td>
+                                    <td class="small text-muted text-nowrap ds-tabular">
+                                        @if (src.LatestHttpStatus.HasValue)
+                                        {
+                                            <span class="fw-semibold">@src.LatestHttpStatus</span>
+                                            <span> · @FormatBytes(src.LatestByteSize)</span>
+                                        }
+                                        else
+                                        {
+                                            <span>—</span>
+                                        }
+                                    </td>
+                                    <td class="text-end">
+                                        @if (src.LatestFetchId.HasValue)
+                                        {
+                                            <a href="/Datasets/DownloadRawFetch/@src.LatestFetchId.Value" class="ds-btn-soft py-1 px-2 text-decoration-none" style="font-size:0.78rem;border-radius:9px;">
+                                                <i class="bi bi-download"></i>
+                                                <span>@L["datasets.sources.downloadRaw"]</span>
+                                            </a>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted small">—</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="d-flex align-items-center justify-content-between mt-3 @(Model.Sources.Count == 0 ? "d-none" : "")" id="ds-sources-footer">
+                    <span class="small text-muted" id="ds-sources-count-label">@L["datasets.sources.showingCount", Model.Sources.Count]</span>
+                    <button type="button" id="ds-sources-load-more" class="ds-btn-soft py-1 px-3 @(Model.Sources.Count < 100 ? "d-none" : "")">
+                        <span>@L["datasets.sources.loadMore"]</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Raw vs Processed Compare Drawer -->
+    <div class="ds-drawer-backdrop" id="ds-compare-backdrop"></div>
+    <aside class="ds-drawer" id="ds-compare-drawer" aria-hidden="true" aria-label="@L["datasets.compare.title"]" style="width:min(660px, 100vw);">
+        <div class="ds-drawer-header">
+            <div>
+                <h5 class="fw-bold mb-0">@L["datasets.compare.title"]</h5>
+                <div class="small text-muted">@L["datasets.compare.subtitle"]</div>
+            </div>
+            <button type="button" class="btn-close" id="ds-compare-close" aria-label="@L["common.close"]"></button>
+        </div>
+        <div class="ds-drawer-body" id="ds-compare-body"></div>
+    </aside>
+
+    <!-- Add Row Modal -->
+    <div class="modal fade" id="dsAddRowModal" tabindex="-1" aria-labelledby="dsAddRowModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content" style="border-radius:20px;">
+                <form id="ds-add-row-form">
+                    <div class="modal-header border-0 pb-1">
+                        <div>
+                            <h5 class="modal-title fw-bold" id="dsAddRowModalLabel">@L["datasets.addRow.title"]</h5>
+                            <div class="small text-muted">@L["datasets.addRow.subtitle"]</div>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@L["common.close"]"></button>
+                    </div>
+                    <div class="modal-body pt-3">
+                        @if (project.Columns.Count == 0)
+                        {
+                            <div class="text-center text-muted py-3 small">
+                                <i class="bi bi-info-circle fs-3 d-block mb-2 opacity-50"></i>
+                                @L["datasets.grid.noSchemaWarning"]
+                            </div>
+                        }
+                        <div class="row g-3" id="ds-add-row-fields">
+                            @foreach (var col in project.Columns)
+                            {
+                                var label = string.IsNullOrWhiteSpace(col.DisplayName) ? col.Name : col.DisplayName;
+                                var inputId = $"ds-add-col-{col.Name}";
+                                <div class="col-12 col-md-6">
+                                    <label class="form-label d-flex align-items-center justify-content-between" for="@inputId">
+                                        <span>@label</span>
+                                        <span class="ds-badge ds-badge-slate" style="font-size:0.65rem;padding:0.12rem 0.45rem;">@col.DataType</span>
+                                    </label>
+                                    @if (col.DataType == ColumnDataType.Boolean)
+                                    {
+                                        <select class="form-select" id="@inputId" name="@col.Name" data-col-input="@col.Name">
+                                            <option value="">@L["datasets.addRow.boolUnset"]</option>
+                                            <option value="true">@L["datasets.addRow.boolTrue"]</option>
+                                            <option value="false">@L["datasets.addRow.boolFalse"]</option>
+                                        </select>
+                                    }
+                                    else if (col.DataType == ColumnDataType.Category && col.AllowedValues.Count > 0)
+                                    {
+                                        <select class="form-select" id="@inputId" name="@col.Name" data-col-input="@col.Name">
+                                            <option value="">@L["datasets.addRow.catPlaceholder"]</option>
+                                            @foreach (var opt in col.AllowedValues)
+                                            {
+                                                <option value="@opt">@opt</option>
+                                            }
+                                        </select>
+                                    }
+                                    else
+                                    {
+                                        var inputType = col.DataType switch
+                                        {
+                                            ColumnDataType.Integer => "number",
+                                            ColumnDataType.Decimal => "number",
+                                            ColumnDataType.Date => "date",
+                                            ColumnDataType.Url => "url",
+                                            ColumnDataType.Email => "email",
+                                            _ => "text"
+                                        };
+                                        var stepAttr = col.DataType == ColumnDataType.Decimal ? "any" : (col.DataType == ColumnDataType.Integer ? "1" : null);
+                                        <input type="@inputType" step="@stepAttr" class="form-control" id="@inputId" name="@col.Name"
+                                               data-col-input="@col.Name" placeholder="@col.Description" @(col.Required ? "required" : null) />
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    <div class="modal-footer border-0 pt-1">
+                        <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
+                        <button type="submit" class="ds-btn-gradient" id="ds-add-row-submit">
+                            <i class="bi bi-plus-lg"></i>
+                            <span>@L["datasets.addRow.submit"]</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Export Modal -->
+    <div class="modal fade" id="dsExportModal" tabindex="-1" aria-labelledby="dsExportModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius:20px;">
+                <form id="ds-export-form">
+                    <div class="modal-header border-0 pb-1">
+                        <div>
+                            <h5 class="modal-title fw-bold" id="dsExportModalLabel">@L["datasets.export.title"]</h5>
+                            <div class="small text-muted">@L["datasets.export.subtitle"]</div>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@L["common.close"]"></button>
+                    </div>
+                    <div class="modal-body pt-3">
+                        <div class="mb-3">
+                            <label class="form-label" for="ds-export-format">@L["datasets.export.format"]</label>
+                            <select class="form-select" id="ds-export-format" name="format">
+                                <option value="Csv">CSV (.csv)</option>
+                                <option value="Jsonl">JSONL (.jsonl)</option>
+                                <option value="Parquet">Parquet (.parquet)</option>
+                                <option value="Xlsx">Excel (.xlsx)</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="ds-export-split">@L["datasets.export.splitMode"]</label>
+                            <select class="form-select" id="ds-export-split" name="splitMode">
+                                <option value="All">@L["datasets.export.splitAll"]</option>
+                                <option value="Train">@L["datasets.export.splitTrain"]</option>
+                                <option value="Validation">@L["datasets.export.splitValidation"]</option>
+                                <option value="Test">@L["datasets.export.splitTest"]</option>
+                                <option value="SeparateFilesZip">@L["datasets.export.splitZip"]</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="ds-export-version">@L["datasets.export.version"]</label>
+                            <select class="form-select" id="ds-export-version" name="versionId">
+                                <option value="">@L["datasets.export.liveDataset"]</option>
+                                @foreach (var v in Model.Versions.OrderByDescending(x => x.Number))
+                                {
+                                    <option value="@v.Id">v@(v.Number) — @v.RecordCount.ToString("N0") @L["common.records"] @(string.IsNullOrWhiteSpace(v.Note) ? "" : $"({v.Note})")</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="ds-export-meta" name="includeMetadataColumns" />
+                            <label class="form-check-label small" for="ds-export-meta">@L["datasets.export.includeMetadata"]</label>
+                        </div>
+                    </div>
+                    <div class="modal-footer border-0 pt-1">
+                        <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
+                        <button type="submit" class="ds-btn-gradient" id="ds-export-submit">
+                            <i class="bi bi-download"></i>
+                            <span>@L["datasets.export.submit"]</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Create Snapshot Modal -->
+    <div class="modal fade" id="dsVersionModal" tabindex="-1" aria-labelledby="dsVersionModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content" style="border-radius:20px;">
+                <form id="ds-version-form">
+                    <div class="modal-header border-0 pb-1">
+                        <div>
+                            <h5 class="modal-title fw-bold" id="dsVersionModalLabel">@L["datasets.versions.modalTitle"]</h5>
+                            <div class="small text-muted">@L["datasets.versions.modalSubtitle"]</div>
+                        </div>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="@L["common.close"]"></button>
+                    </div>
+                    <div class="modal-body pt-3">
+                        <label class="form-label" for="ds-version-note">@L["datasets.versions.noteLabel"]</label>
+                        <textarea class="form-control" id="ds-version-note" name="note" rows="3" maxlength="500"
+                                  placeholder="@L["datasets.versions.notePlaceholder"]"></textarea>
+                    </div>
+                    <div class="modal-footer border-0 pt-1">
+                        <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
+                        <button type="submit" class="ds-btn-gradient" id="ds-version-submit">
+                            <i class="bi bi-camera"></i>
+                            <span>@L["datasets.versions.createButton"]</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script type="application/json" id="ds-dataset-config">@Html.Raw(JsonSerializer.Serialize(configPayload, cfgJsonOpts))</script>
+
+    @section Scripts {
+        <script src="~/js/datagrid.js" asp-append-version="true"></script>
+    }
+}

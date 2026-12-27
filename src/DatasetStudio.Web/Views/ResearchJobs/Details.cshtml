@@ -1,0 +1,556 @@
+@model ResearchJobDetailsViewModel
+@using System.Text.Json
+@{
+    var job = Model.Job;
+    ViewData["Title"] = job?.Name ?? L["research.details.title"].Value;
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+}
+
+@section Styles {
+    <style>
+        .ds-monitor-hero {
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border);
+            border-radius: var(--ds-radius-lg);
+            box-shadow: var(--ds-shadow-sm);
+            padding: 1.35rem 1.5rem;
+        }
+        .ds-ring-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border);
+            border-radius: var(--ds-radius-lg);
+            box-shadow: var(--ds-shadow-sm);
+            padding: 1.35rem;
+            height: 100%;
+        }
+        .ds-ring-wrap {
+            position: relative;
+            width: 148px;
+            height: 148px;
+        }
+        .ds-ring-svg {
+            width: 100%;
+            height: 100%;
+            transform: rotate(-90deg);
+        }
+        .ds-ring-bg {
+            fill: none;
+            stroke: var(--ds-surface-hover);
+            stroke-width: 11;
+        }
+        .ds-ring-fg {
+            fill: none;
+            stroke: url(#dsRingGradient);
+            stroke-width: 11;
+            stroke-linecap: round;
+            transition: stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .ds-ring-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+        .ds-ring-pct {
+            font-size: 1.85rem;
+            font-weight: 800;
+            letter-spacing: -0.04em;
+            line-height: 1;
+            color: var(--ds-text);
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-kpi-tile {
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border);
+            border-radius: var(--ds-radius-md);
+            box-shadow: var(--ds-shadow-xs);
+            padding: 1rem 1.15rem;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            transition: border-color var(--ds-transition), transform var(--ds-transition);
+        }
+        .ds-kpi-tile:hover {
+            border-color: var(--ds-border-strong);
+            transform: translateY(-1px);
+        }
+        .ds-kpi-tile-value {
+            font-size: 1.55rem;
+            font-weight: 750;
+            letter-spacing: -0.03em;
+            color: var(--ds-text);
+            line-height: 1.15;
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-log-line {
+            display: flex;
+            align-items: baseline;
+            gap: 0.6rem;
+            padding: 0.22rem 0.35rem;
+            border-radius: 6px;
+            word-break: break-word;
+        }
+        .ds-log-line:hover {
+            background: rgba(148, 163, 184, 0.08);
+        }
+        .ds-log-ts {
+            color: #64748b;
+            font-size: 0.74rem;
+            white-space: nowrap;
+            flex-shrink: 0;
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-log-lvl {
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            padding: 0.08rem 0.42rem;
+            border-radius: 5px;
+            white-space: nowrap;
+            flex-shrink: 0;
+            min-width: 58px;
+            text-align: center;
+        }
+        .ds-log-lvl-info { background: rgba(59, 130, 246, 0.22); color: #60a5fa; }
+        .ds-log-lvl-success { background: rgba(16, 185, 129, 0.22); color: #34d399; }
+        .ds-log-lvl-warning { background: rgba(245, 158, 11, 0.24); color: #fbbf24; }
+        .ds-log-lvl-error { background: rgba(239, 68, 68, 0.26); color: #f87171; }
+        .ds-log-msg {
+            color: var(--ds-terminal-text);
+            flex: 1;
+        }
+        .ds-log-url {
+            color: #38bdf8;
+            text-decoration: underline;
+            text-decoration-color: rgba(56, 189, 248, 0.45);
+        }
+        .ds-log-url:hover {
+            color: #7dd3fc;
+        }
+        .ds-filter-pill {
+            border: 1px solid var(--ds-border);
+            background: var(--ds-surface-subtle);
+            color: var(--ds-text-muted);
+            font-size: 0.74rem;
+            font-weight: 600;
+            padding: 0.26rem 0.65rem;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: all var(--ds-transition);
+        }
+        .ds-filter-pill:hover {
+            background: var(--ds-surface-hover);
+            color: var(--ds-text);
+        }
+        .ds-filter-pill.active {
+            background: var(--ds-gradient-soft);
+            border-color: rgba(59, 130, 246, 0.4);
+            color: var(--ds-blue);
+        }
+        .ds-sources-scroll {
+            max-height: 440px;
+            overflow-y: auto;
+        }
+        .ds-spin {
+            display: inline-block;
+            animation: ds-spin 0.6s linear infinite;
+        }
+        @@keyframes ds-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+    </style>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage) || job is null)
+{
+    <div class="mb-3">
+        <a href="/ResearchJobs" class="ds-btn-soft text-decoration-none">
+            <i class="bi bi-arrow-left"></i>
+            <span>@L["research.action.backToList"]</span>
+        </a>
+    </div>
+    <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage ?? L["research.notFound"].Value, "/ResearchJobs")' />
+}
+else
+{
+    var circumference = 2.0 * Math.PI * 58.0;
+    var ringOffset = circumference - (Model.InitialRingPercent / 100.0) * circumference;
+
+    var bootstrap = new
+    {
+        jobId = job.Id,
+        projectId = job.ProjectId,
+        status = job.Status.ToString(),
+        requestedAction = job.RequestedAction.ToString(),
+        createdAt = job.CreatedAt,
+        startedAt = job.StartedAt,
+        elapsedSeconds = job.ElapsedSeconds,
+        durationMinutes = job.DurationMinutes,
+        discoveredCount = job.DiscoveredCount,
+        processedCount = job.ProcessedCount,
+        succeededCount = job.SucceededCount,
+        failedCount = job.FailedCount,
+        recordCount = job.RecordCount,
+        progressPercent = job.ProgressPercent,
+        stopReason = job.StopReason,
+        lastError = job.LastError,
+        initialEvents = Model.InitialEvents,
+        initialSources = Model.InitialSources,
+        labels = new
+        {
+            live = L["research.details.live"].Value,
+            connecting = L["research.details.connecting"].Value,
+            polling = L["research.details.polling"].Value,
+            disconnected = L["research.details.disconnected"].Value,
+            pauseRequested = L["research.details.pauseRequested"].Value,
+            stopRequested = L["research.details.stopRequested"].Value,
+            progressModeTime = L["research.details.progressModeTime"].Value,
+            progressModeSources = L["research.details.progressModeSources"].Value,
+            chartSeries = L["research.details.chart.seriesLabel"].Value,
+            chartPoints = L["research.details.chart.points"].Value,
+            autoScrollOn = L["research.details.log.autoScrollOn"].Value,
+            autoScrollOff = L["research.details.log.autoScrollOff"].Value,
+            logCleared = L["research.details.log.cleared"].Value,
+            noSources = L["research.details.sources.empty"].Value,
+            showingSources = L["research.details.sources.showingCount"].Value,
+            stop = L["research.action.stop"].Value,
+            cancel = L["common.cancel"].Value,
+            confirmStopTitle = L["research.action.confirmStopTitle"].Value,
+            confirmStopBody = L["research.action.confirmStopBody"].Value,
+            actionFailed = L["research.action.failed"].Value
+        },
+        statusLabels = new
+        {
+            running = L["common.status.running"].Value,
+            queued = L["common.status.queued"].Value,
+            paused = L["common.status.paused"].Value,
+            stopped = L["common.status.stopped"].Value,
+            completed = L["common.status.completed"].Value,
+            failed = L["common.status.failed"].Value,
+            pending = L["common.status.pending"].Value,
+            fetching = L["common.status.fetching"].Value,
+            done = L["common.status.done"].Value,
+            skipped = L["common.status.skipped"].Value
+        }
+    };
+
+    <div data-ds-research-monitor="@job.Id">
+        <!-- Back breadcrumb -->
+        <div class="mb-3">
+            <a href="/ResearchJobs" class="small fw-semibold text-decoration-none text-muted">
+                <i class="bi bi-arrow-left me-1"></i>@L["research.action.backToList"]
+            </a>
+        </div>
+
+        <!-- Top Monitor Hero Bar -->
+        <div class="ds-monitor-hero mb-4">
+            <div class="d-flex flex-wrap align-items-start justify-content-between gap-3">
+                <div class="min-w-0 flex-grow-1">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <span id="ds-job-status-wrap">
+                            <partial name="_StatusBadge" model="job.Status" />
+                        </span>
+                        <span id="ds-conn-pill" class="ds-badge ds-badge-slate">
+                            <span class="ds-dot"></span>
+                            <span>@L["research.details.connecting"]</span>
+                        </span>
+                        <span id="ds-requested-action-wrap" class="ds-badge ds-badge-amber @(job.Status == ResearchJobStatus.Running && job.RequestedAction != RequestedAction.None ? "" : "d-none")">
+                            @(job.RequestedAction == RequestedAction.Pause ? L["research.details.pauseRequested"] : L["research.details.stopRequested"])
+                        </span>
+                        <span id="ds-stop-reason-wrap" class="ds-badge ds-badge-slate @(!string.IsNullOrWhiteSpace(job.StopReason) ? "" : "d-none")">
+                            <i class="bi bi-flag-fill"></i>
+                            <span>@L["research.details.stopReason"]:</span>
+                            <strong id="ds-stop-reason-text">@job.StopReason</strong>
+                        </span>
+                    </div>
+
+                    <h1 class="ds-page-title mb-2" style="word-break:break-word;">@job.Name</h1>
+
+                    <div class="d-flex flex-wrap align-items-center gap-2 small">
+                        <a href="/Projects/Details/@job.ProjectId" class="ds-badge ds-badge-blue text-decoration-none">
+                            <i class="bi bi-folder2-open"></i>
+                            <span>@job.ProjectName</span>
+                        </a>
+                        @if (!string.IsNullOrWhiteSpace(job.Topic))
+                        {
+                            <span class="ds-badge ds-badge-purple">
+                                <i class="bi bi-stars"></i>
+                                <span>@job.Topic</span>
+                            </span>
+                        }
+                        <span class="text-muted">
+                            <i class="bi bi-clock me-1"></i>@job.CreatedAt.ToLocalTime().ToString("g")
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Action Control Buttons -->
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button type="button" class="ds-btn-soft @(Model.CanPause ? "" : "d-none")" data-job-action="Pause" data-job-id="@job.Id">
+                        <i class="bi bi-pause-fill"></i>
+                        <span>@L["research.action.pause"]</span>
+                    </button>
+                    <button type="button" class="ds-btn-soft @(Model.CanResume ? "" : "d-none")" data-job-action="Resume" data-job-id="@job.Id">
+                        <i class="bi bi-play-fill"></i>
+                        <span>@L["research.action.resume"]</span>
+                    </button>
+                    <button type="button" class="ds-btn-soft text-danger @(Model.CanStop ? "" : "d-none")" data-job-action="Stop" data-job-id="@job.Id">
+                        <i class="bi bi-stop-fill"></i>
+                        <span>@L["research.action.stop"]</span>
+                    </button>
+                    <button type="button" class="ds-btn-soft @(Model.CanRetry ? "" : "d-none")" data-job-action="Retry" data-job-id="@job.Id">
+                        <i class="bi bi-arrow-repeat"></i>
+                        <span>@L["research.action.retry"]</span>
+                    </button>
+                    <button type="button" class="ds-btn-soft @(Model.CanContinue ? "" : "d-none")" data-job-action="Continue" data-job-id="@job.Id">
+                        <i class="bi bi-fast-forward-fill"></i>
+                        <span>@L["research.action.continue"]</span>
+                    </button>
+                    <a href="/Datasets/Details/@job.ProjectId" class="ds-btn-gradient text-decoration-none">
+                        <i class="bi bi-table"></i>
+                        <span>@L["research.action.inspectDataset"]</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Last Error Alert Banner -->
+        <div id="ds-job-error-banner" class="alert border-0 d-flex align-items-start gap-2 mb-4 @(!string.IsNullOrWhiteSpace(job.LastError) ? "" : "d-none")"
+             role="alert"
+             style="background:rgba(239,68,68,0.12);color:var(--ds-rose);border-radius:14px;border:1px solid rgba(239,68,68,0.28)!important;">
+            <i class="bi bi-exclamation-triangle-fill fs-5 flex-shrink-0 mt-1"></i>
+            <div class="min-w-0">
+                <div class="fw-bold small">@L["research.details.lastErrorTitle"]</div>
+                <div id="ds-job-error-text" class="small" style="word-break:break-word;">@job.LastError</div>
+            </div>
+        </div>
+
+        <!-- Progress Ring + 6 KPI Tiles -->
+        <div class="row g-3 mb-4">
+            <div class="col-12 col-lg-3 col-xl-2">
+                <div class="ds-ring-card">
+                    <div class="ds-ring-wrap mb-2">
+                        <svg class="ds-ring-svg" viewBox="0 0 140 140" aria-hidden="true">
+                            <defs>
+                                <linearGradient id="dsRingGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#3b82f6" />
+                                    <stop offset="50%" stop-color="#06b6d4" />
+                                    <stop offset="100%" stop-color="#8b5cf6" />
+                                </linearGradient>
+                            </defs>
+                            <circle class="ds-ring-bg" cx="70" cy="70" r="58" />
+                            <circle id="ds-ring-fg"
+                                    class="ds-ring-fg"
+                                    cx="70" cy="70" r="58"
+                                    stroke-dasharray="@circumference.ToString("0.00", CultureInfo.InvariantCulture)"
+                                    stroke-dashoffset="@ringOffset.ToString("0.00", CultureInfo.InvariantCulture)" />
+                        </svg>
+                        <div class="ds-ring-center">
+                            <div id="ds-ring-percent" class="ds-ring-pct">@Model.InitialRingPercent.ToString("0")%</div>
+                            <div id="ds-ring-mode" class="text-muted fw-semibold" style="font-size:0.7rem;">
+                                @(Model.IsTimeBasedProgress ? L["research.details.progressModeTime"] : L["research.details.progressModeSources"])
+                            </div>
+                        </div>
+                    </div>
+                    <div class="small fw-semibold text-muted">@L["research.details.progressRingTitle"]</div>
+                </div>
+            </div>
+
+            <div class="col-12 col-lg-9 col-xl-10">
+                <div class="row g-3 h-100">
+                    <div class="col-6 col-md-4">
+                        <div class="ds-kpi-tile">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="ds-kpi-label">@L["research.details.kpi.elapsed"]</span>
+                                <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:34px;height:34px;font-size:1rem;border-radius:10px;"><i class="bi bi-stopwatch"></i></span>
+                            </div>
+                            <div id="ds-kpi-elapsed" class="ds-kpi-tile-value">@ResearchJobDetailsViewModel.FormatElapsed(job.ElapsedSeconds)</div>
+                            <div class="small text-muted">
+                                @(job.DurationMinutes is > 0 ? string.Format(L["research.details.kpi.ofLimit"].Value, job.DurationMinutes) : L["research.details.kpi.totalTime"].Value)
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-4">
+                        <div class="ds-kpi-tile">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="ds-kpi-label">@L["research.details.kpi.discovered"]</span>
+                                <span class="ds-kpi-icon ds-kpi-icon-purple" style="width:34px;height:34px;font-size:1rem;border-radius:10px;"><i class="bi bi-globe2"></i></span>
+                            </div>
+                            <div id="ds-kpi-discovered" class="ds-kpi-tile-value">@job.DiscoveredCount.ToString("N0")</div>
+                            <div class="small text-muted">@L["research.details.kpi.queuedUrls"]</div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-4">
+                        <div class="ds-kpi-tile">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="ds-kpi-label">@L["research.details.kpi.processed"]</span>
+                                <span class="ds-kpi-icon ds-kpi-icon-cyan" style="width:34px;height:34px;font-size:1rem;border-radius:10px;"><i class="bi bi-cpu"></i></span>
+                            </div>
+                            <div id="ds-kpi-processed" class="ds-kpi-tile-value">@job.ProcessedCount.ToString("N0")</div>
+                            <div class="small text-muted">@L["research.details.kpi.completedUrls"]</div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-4">
+                        <div class="ds-kpi-tile">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="ds-kpi-label">@L["research.details.kpi.records"]</span>
+                                <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:34px;height:34px;font-size:1rem;border-radius:10px;"><i class="bi bi-table"></i></span>
+                            </div>
+                            <div id="ds-kpi-records" class="ds-kpi-tile-value text-primary">@job.RecordCount.ToString("N0")</div>
+                            <div class="small text-muted">@L["research.details.kpi.extractedRows"]</div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-4">
+                        <div class="ds-kpi-tile">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="ds-kpi-label">@L["research.details.kpi.succeeded"]</span>
+                                <span class="ds-kpi-icon ds-kpi-icon-emerald" style="width:34px;height:34px;font-size:1rem;border-radius:10px;"><i class="bi bi-check2-circle"></i></span>
+                            </div>
+                            <div id="ds-kpi-succeeded" class="ds-kpi-tile-value text-success">@job.SucceededCount.ToString("N0")</div>
+                            <div class="small text-muted">@L["research.details.kpi.healthySources"]</div>
+                        </div>
+                    </div>
+
+                    <div class="col-6 col-md-4">
+                        <div class="ds-kpi-tile">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="ds-kpi-label">@L["research.details.kpi.failed"]</span>
+                                <span class="ds-kpi-icon" style="width:34px;height:34px;font-size:1rem;border-radius:10px;background:rgba(239,68,68,0.14);color:#ef4444;"><i class="bi bi-x-octagon"></i></span>
+                            </div>
+                            <div id="ds-kpi-failed" class="ds-kpi-tile-value text-danger">@job.FailedCount.ToString("N0")</div>
+                            <div class="small text-muted">@L["research.details.kpi.errorSources"]</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Real-Time Records Collected Over Time Chart -->
+        <div class="ds-card mb-4">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["research.details.chart.title"]</h5>
+                    <div class="small text-muted">@L["research.details.chart.subtitle"]</div>
+                </div>
+                <span id="ds-chart-points-count" class="ds-badge ds-badge-cyan">0 @L["research.details.chart.points"]</span>
+            </div>
+            <div style="position:relative;height:220px;">
+                <canvas id="ds-live-records-chart"></canvas>
+            </div>
+        </div>
+
+        <!-- Side-by-side: Terminal Live Event Log + Live Sources Table -->
+        <div class="row g-3">
+            <!-- Terminal Event Log -->
+            <div class="col-12 col-xl-6">
+                <div class="ds-card h-100 d-flex flex-column">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                        <div>
+                            <div class="d-flex align-items-center gap-2">
+                                <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["research.details.log.title"]</h5>
+                                <span id="ds-log-count" class="ds-badge ds-badge-slate">0</span>
+                            </div>
+                            <div class="small text-muted">@L["research.details.log.subtitle"]</div>
+                        </div>
+
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <button type="button" id="ds-autoscroll-toggle" class="ds-filter-pill active">
+                                <i class="bi bi-arrow-down-circle me-1"></i>
+                                <span>@L["research.details.log.autoScrollOn"]</span>
+                            </button>
+                            <button type="button" id="ds-clear-log" class="ds-filter-pill">
+                                <i class="bi bi-eraser me-1"></i>
+                                <span>@L["research.details.log.clear"]</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-1 mb-3">
+                        <button type="button" class="ds-filter-pill active" data-log-filter="All">@L["research.details.log.all"]</button>
+                        <button type="button" class="ds-filter-pill" data-log-filter="Info">@L["research.details.log.info"]</button>
+                        <button type="button" class="ds-filter-pill" data-log-filter="Success">@L["research.details.log.success"]</button>
+                        <button type="button" class="ds-filter-pill" data-log-filter="Warning">@L["research.details.log.warning"]</button>
+                        <button type="button" class="ds-filter-pill" data-log-filter="Error">@L["research.details.log.error"]</button>
+                    </div>
+
+                    <div id="ds-terminal-log" class="ds-terminal flex-grow-1" style="min-height:360px;">
+                        <div id="ds-terminal-empty" class="text-center py-5" style="color:#64748b;">
+                            <i class="bi bi-terminal fs-2 d-block mb-2 opacity-50"></i>
+                            @L["research.details.log.empty"]
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Sources Table -->
+            <div class="col-12 col-xl-6">
+                <div class="ds-card h-100 d-flex flex-column">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                        <div>
+                            <div class="d-flex align-items-center gap-2">
+                                <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["research.details.sources.title"]</h5>
+                                <span id="ds-sources-count" class="ds-badge ds-badge-blue">@string.Format(L["research.details.sources.showingCount"].Value, Model.InitialSources.Count)</span>
+                            </div>
+                            <div class="small text-muted">@L["research.details.sources.subtitle"]</div>
+                        </div>
+
+                        <button type="button" id="ds-sources-refresh" class="ds-btn-soft btn-sm py-1 px-2">
+                            <i class="bi bi-arrow-clockwise"></i>
+                            <span>@L["research.details.sources.refresh"]</span>
+                        </button>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-1 mb-3">
+                        <button type="button" class="ds-filter-pill active" data-source-filter="">@L["research.details.sources.all"]</button>
+                        <button type="button" class="ds-filter-pill" data-source-filter="Pending">@L["research.details.sources.pending"]</button>
+                        <button type="button" class="ds-filter-pill" data-source-filter="Fetching">@L["research.details.sources.fetching"]</button>
+                        <button type="button" class="ds-filter-pill" data-source-filter="Done">@L["research.details.sources.done"]</button>
+                        <button type="button" class="ds-filter-pill" data-source-filter="Failed">@L["research.details.sources.failed"]</button>
+                        <button type="button" class="ds-filter-pill" data-source-filter="Skipped">@L["research.details.sources.skipped"]</button>
+                    </div>
+
+                    <div class="ds-table-wrap ds-sources-scroll flex-grow-1" style="min-height:360px;">
+                        <table class="ds-table">
+                            <thead>
+                                <tr>
+                                    <th>@L["research.details.sources.colUrl"]</th>
+                                    <th>@L["research.details.sources.colMethod"]</th>
+                                    <th>@L["research.details.sources.colKind"]</th>
+                                    <th>@L["research.details.sources.colStatus"]</th>
+                                    <th class="text-center">@L["research.details.sources.colAttempts"]</th>
+                                    <th class="text-end">@L["research.details.sources.colRecords"]</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ds-sources-body">
+                                <tr>
+                                    <td colspan="6" class="text-center text-muted py-4 small">@L["research.details.sources.empty"]</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script type="application/json" id="ds-job-bootstrap">
+        @Html.Raw(JsonSerializer.Serialize(bootstrap, jsonOptions))
+    </script>
+
+    @section Scripts {
+        <script src="~/js/research-live.js" asp-append-version="true"></script>
+    }
+}

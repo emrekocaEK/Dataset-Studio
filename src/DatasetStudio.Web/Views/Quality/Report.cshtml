@@ -1,0 +1,397 @@
+@using System.Text.Json
+@model QualityReportViewModel
+@{
+    ViewData["Title"] = L["quality.report.title"].Value;
+    var report = Model.Report;
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+}
+
+@section Styles {
+<style>
+    .ds-gauge-wrap {
+        position: relative;
+        width: 176px;
+        height: 176px;
+        flex-shrink: 0;
+    }
+    .ds-gauge-svg {
+        transform: rotate(-90deg);
+        width: 100%;
+        height: 100%;
+    }
+    .ds-gauge-track {
+        fill: none;
+        stroke: var(--ds-surface-hover);
+        stroke-width: 14;
+    }
+    .ds-gauge-fill {
+        fill: none;
+        stroke-width: 14;
+        stroke-linecap: round;
+        transition: stroke-dashoffset 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .ds-gauge-center {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+    }
+    .ds-gauge-value {
+        font-size: 2.3rem;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.04em;
+    }
+    .ds-matrix-scroll {
+        overflow: auto;
+        max-height: 460px;
+        border: 1px solid var(--ds-border);
+        border-radius: var(--ds-radius-md);
+        background: var(--ds-surface-subtle);
+        padding: 0.75rem;
+    }
+    .ds-matrix-table {
+        border-collapse: separate;
+        border-spacing: 2px;
+        font-size: 0.7rem;
+    }
+    .ds-matrix-table th {
+        position: sticky;
+        top: 0;
+        background: var(--ds-surface-subtle);
+        color: var(--ds-text-muted);
+        font-weight: 600;
+        padding: 2px 4px 6px;
+        max-width: 84px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        z-index: 2;
+    }
+    .ds-matrix-row-lbl {
+        position: sticky;
+        left: 0;
+        background: var(--ds-surface-subtle);
+        color: var(--ds-text-muted);
+        padding-right: 6px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        z-index: 1;
+    }
+    .ds-matrix-cell {
+        width: 14px;
+        min-width: 14px;
+        height: 11px;
+        border-radius: 3px;
+        cursor: crosshair;
+        transition: transform 0.1s ease;
+    }
+    .ds-matrix-cell:hover {
+        transform: scale(1.35);
+        outline: 1.5px solid var(--ds-text);
+        position: relative;
+        z-index: 3;
+    }
+    .ds-matrix-present {
+        background: rgba(16, 185, 129, 0.72);
+    }
+    .ds-matrix-missing {
+        background: rgba(239, 68, 68, 0.85);
+    }
+    .ds-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.16rem 0.5rem;
+        border-radius: 999px;
+        background: var(--ds-surface-subtle);
+        border: 1px solid var(--ds-border);
+        font-size: 0.72rem;
+        max-width: 160px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+</style>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage) || report is null)
+{
+    @await Html.PartialAsync("_PageHeader", (L["quality.report.title"].Value, (string?)null, (string?)null, (string?)null, (string?)null))
+    @await Html.PartialAsync("_ErrorState", (L["common.errorTitle"].Value, Model.ErrorMessage ?? L["quality.error.notFound"].Value, Url.Action("Index", "Quality")))
+}
+else
+{
+    var score = Math.Clamp(report.OverallScore, 0, 100);
+    var gaugeColor = score >= 85 ? "#10b981" : score >= 65 ? "#f59e0b" : "#ef4444";
+    var badgeCls = score >= 85 ? "ds-badge-emerald" : score >= 65 ? "ds-badge-amber" : "ds-badge-rose";
+    var ratingText = score >= 85
+        ? L["quality.report.rating.excellent"].Value
+        : score >= 65
+            ? L["quality.report.rating.good"].Value
+            : L["quality.report.rating.attention"].Value;
+
+    var circumference = 2 * Math.PI * 72;
+    var dashOffset = circumference * (1 - score / 100.0);
+
+    var chartDataJson = JsonSerializer.Serialize(new
+    {
+        labels = report.Columns.Select(c => string.IsNullOrWhiteSpace(c.DisplayName) ? c.Name : c.DisplayName).ToList(),
+        values = report.Columns.Select(c => Math.Round(c.CompletenessPercent, 1)).ToList(),
+        datasetLabel = L["quality.report.completeness"].Value
+    }, jsonOptions);
+
+    <div class="ds-page-header">
+        <div>
+            @if (Model.ShowBackLink)
+            {
+                <a href="/Quality?projectId=@report.ProjectId" class="small text-muted text-decoration-none d-inline-flex align-items-center gap-1 mb-1">
+                    <i class="bi bi-arrow-left"></i>
+                    <span>@L["quality.report.backToList"]</span>
+                </a>
+            }
+            <h1 class="ds-page-title">@L["quality.report.title"] @(string.IsNullOrWhiteSpace(Model.ProjectName) ? "" : $"— {Model.ProjectName}")</h1>
+            <p class="ds-page-subtitle">
+                @string.Format(CultureInfo.CurrentCulture, L["quality.report.recordsSummary"].Value, report.RecordCount)
+                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, report.DuplicateCount, report.DuplicatePercent.ToString("0.1", CultureInfo.CurrentCulture))
+                · @report.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
+            </p>
+        </div>
+        <div class="d-flex gap-2">
+            <form asp-controller="Quality" asp-action="Generate" method="post" class="m-0" data-loading>
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="projectId" value="@report.ProjectId" />
+                <button type="submit" class="ds-btn-gradient">
+                    <i class="bi bi-arrow-clockwise"></i>
+                    <span>@L["quality.generateButton"]</span>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Score Gauge + 4 Component KPI Tiles -->
+    <div class="row g-3 mb-4 align-items-stretch">
+        <div class="col-12 col-xl-4">
+            <div class="ds-card h-100 d-flex align-items-center gap-4">
+                <div class="ds-gauge-wrap" data-quality-gauge data-score="@score.ToString("0.0", CultureInfo.InvariantCulture)" data-circumference="@circumference.ToString("0.00", CultureInfo.InvariantCulture)">
+                    <svg class="ds-gauge-svg" viewBox="0 0 176 176" aria-label="@L["quality.report.overallScore"]">
+                        <circle class="ds-gauge-track" cx="88" cy="88" r="72"></circle>
+                        <circle class="ds-gauge-fill" id="qualityGaugeArc" cx="88" cy="88" r="72"
+                                stroke="@gaugeColor"
+                                stroke-dasharray="@circumference.ToString("0.00", CultureInfo.InvariantCulture)"
+                                stroke-dashoffset="@circumference.ToString("0.00", CultureInfo.InvariantCulture)"
+                                data-target-offset="@dashOffset.ToString("0.00", CultureInfo.InvariantCulture)"></circle>
+                    </svg>
+                    <div class="ds-gauge-center">
+                        <div class="ds-gauge-value" style="color:@gaugeColor;">@score.ToString("0.0", CultureInfo.CurrentCulture)</div>
+                        <span class="small text-muted fw-semibold">/ 100</span>
+                    </div>
+                </div>
+                <div>
+                    <div class="small text-muted fw-semibold text-uppercase mb-1" style="letter-spacing:0.05em;">@L["quality.report.overallScore"]</div>
+                    <div class="mb-2">
+                        <span class="ds-badge @badgeCls fs-6 px-3 py-1">@ratingText</span>
+                    </div>
+                    <div class="small text-muted">
+                        @report.Columns.Count @L["quality.report.col.name"].Value.ToLower(CultureInfo.CurrentCulture)
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-xl-8">
+            <div class="row g-3 h-100">
+                <div class="col-6 col-md-3">
+                    @await Html.PartialAsync("_StatCard", (L["quality.report.completeness"].Value, $"{report.CompletenessScore:0.0}%", "bi-check2-square", "blue", (string?)L["quality.report.completenessWeight"].Value))
+                </div>
+                <div class="col-6 col-md-3">
+                    @await Html.PartialAsync("_StatCard", (L["quality.report.validity"].Value, $"{report.ValidityScore:0.0}%", "bi-patch-check", "cyan", (string?)L["quality.report.validityWeight"].Value))
+                </div>
+                <div class="col-6 col-md-3">
+                    @await Html.PartialAsync("_StatCard", (L["quality.report.uniqueness"].Value, $"{report.UniquenessScore:0.0}%", "bi-fingerprint", "purple", (string?)L["quality.report.uniquenessWeight"].Value))
+                </div>
+                <div class="col-6 col-md-3">
+                    @await Html.PartialAsync("_StatCard", (L["quality.report.outlierFree"].Value, $"{report.OutlierPenalty:0.0}%", "bi-bullseye", "emerald", (string?)L["quality.report.outlierFreeWeight"].Value))
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Column Completeness Chart -->
+    <div class="ds-card mb-4">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div>
+                <h5 class="fw-bold mb-0">@L["quality.report.chartHeading"]</h5>
+                <p class="small text-muted mb-0">@L["quality.report.chartSubtitle"]</p>
+            </div>
+        </div>
+        <div style="height:280px;position:relative;">
+            <canvas id="columnCompletenessChart"></canvas>
+        </div>
+    </div>
+
+    <!-- Column-Level Detailed Analytics Table -->
+    <div class="ds-card mb-4">
+        <h5 class="fw-bold mb-3">@L["quality.report.columnsHeading"]</h5>
+        <div class="ds-table-wrap">
+            <table class="ds-table">
+                <thead>
+                    <tr>
+                        <th>@L["quality.report.col.name"]</th>
+                        <th>@L["quality.report.col.type"]</th>
+                        <th>@L["quality.report.col.missing"]</th>
+                        <th style="min-width:150px;">@L["quality.report.col.completeness"]</th>
+                        <th>@L["quality.report.col.distinct"]</th>
+                        <th>@L["quality.report.col.validity"]</th>
+                        <th>@L["quality.report.col.stats"]</th>
+                        <th>@L["quality.report.col.outliers"]</th>
+                        <th style="min-width:220px;">@L["quality.report.col.topValues"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var col in report.Columns)
+                    {
+                        var compColor = col.CompletenessPercent >= 90 ? "#10b981" : col.CompletenessPercent >= 70 ? "#f59e0b" : "#ef4444";
+                        var validCls = col.TypeValidityPercent >= 95 ? "ds-badge-emerald" : col.TypeValidityPercent >= 75 ? "ds-badge-amber" : "ds-badge-rose";
+                        <tr>
+                            <td>
+                                <div class="fw-semibold">@col.DisplayName</div>
+                                @if (!string.Equals(col.DisplayName, col.Name, StringComparison.Ordinal))
+                                {
+                                    <div class="small text-muted font-monospace" style="font-size:0.72rem;">@col.Name</div>
+                                }
+                            </td>
+                            <td><span class="ds-badge ds-badge-blue">@col.DataType</span></td>
+                            <td class="small">
+                                <span class="fw-semibold @(col.MissingCount > 0 ? "text-danger" : "text-success")">@col.MissingCount</span>
+                                <span class="text-muted">(@col.MissingPercent.ToString("0.1", CultureInfo.CurrentCulture)%)</span>
+                            </td>
+                            <td>
+                                <div class="d-flex align-items-center gap-2">
+                                    <div class="ds-progress flex-grow-1" style="height:7px;">
+                                        <div style="width:@col.CompletenessPercent.ToString("0.0", CultureInfo.InvariantCulture)%;height:100%;border-radius:999px;background:@compColor;"></div>
+                                    </div>
+                                    <span class="small fw-semibold" style="min-width:42px;text-align:right;">@col.CompletenessPercent.ToString("0.0", CultureInfo.CurrentCulture)%</span>
+                                </div>
+                            </td>
+                            <td class="fw-medium">@col.DistinctCount.ToString("N0", CultureInfo.CurrentCulture)</td>
+                            <td><span class="ds-badge @validCls">@col.TypeValidityPercent.ToString("0.0", CultureInfo.CurrentCulture)%</span></td>
+                            <td class="small text-muted">
+                                @if (col.Min.HasValue || col.Max.HasValue)
+                                {
+                                    <div>@L["quality.report.statMin"]: <strong>@col.Min?.ToString("0.##", CultureInfo.CurrentCulture)</strong> · @L["quality.report.statMax"]: <strong>@col.Max?.ToString("0.##", CultureInfo.CurrentCulture)</strong></div>
+                                    <div>@L["quality.report.statMean"]: <strong>@col.Mean?.ToString("0.##", CultureInfo.CurrentCulture)</strong> · @L["quality.report.statMedian"]: <strong>@col.Median?.ToString("0.##", CultureInfo.CurrentCulture)</strong></div>
+                                }
+                                else if (col.MinLength.HasValue || col.MaxLength.HasValue)
+                                {
+                                    <div>@L["quality.report.statLen"]: <strong>@col.MinLength–@col.MaxLength</strong></div>
+                                    <div>@L["quality.report.statAvg"]: <strong>@col.AvgLength?.ToString("0.#", CultureInfo.CurrentCulture)</strong></div>
+                                }
+                                else
+                                {
+                                    <span>—</span>
+                                }
+                            </td>
+                            <td>
+                                @if (col.OutlierCount > 0)
+                                {
+                                    <span class="ds-badge ds-badge-rose">@col.OutlierCount</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted small">0</span>
+                                }
+                            </td>
+                            <td>
+                                <div class="d-flex flex-wrap gap-1">
+                                    @if (col.TopValues.Count == 0)
+                                    {
+                                        <span class="text-muted small">—</span>
+                                    }
+                                    @foreach (var tv in col.TopValues)
+                                    {
+                                        <span class="ds-chip" title="@tv.Value (@tv.Count)">
+                                            <span class="text-truncate">@tv.Value</span>
+                                            <span class="text-muted fw-semibold">·@tv.Count</span>
+                                        </span>
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Missing Value Matrix Heatmap -->
+    <div class="ds-card">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div>
+                <h5 class="fw-bold mb-0">@L["quality.report.matrixHeading"]</h5>
+                <p class="small text-muted mb-0">@string.Format(CultureInfo.CurrentCulture, L["quality.report.matrixSubtitle"].Value, report.MissingMatrix.Count)</p>
+            </div>
+            <div class="d-flex align-items-center gap-3 small">
+                <span class="d-inline-flex align-items-center gap-1">
+                    <span class="ds-matrix-cell ds-matrix-present d-inline-block" style="cursor:default;"></span>
+                    <span>@L["quality.report.matrixPresent"]</span>
+                </span>
+                <span class="d-inline-flex align-items-center gap-1">
+                    <span class="ds-matrix-cell ds-matrix-missing d-inline-block" style="cursor:default;"></span>
+                    <span>@L["quality.report.matrixMissing"]</span>
+                </span>
+            </div>
+        </div>
+
+        @if (report.MissingMatrix.Count == 0 || report.Columns.Count == 0)
+        {
+            <div class="text-center text-muted py-4 small">@L["quality.report.matrixEmpty"]</div>
+        }
+        else
+        {
+            <div class="ds-matrix-scroll">
+                <table class="ds-matrix-table">
+                    <thead>
+                        <tr>
+                            <th class="ds-matrix-row-lbl">#</th>
+                            @foreach (var col in report.Columns)
+                            {
+                                <th title="@col.DisplayName">@col.DisplayName</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var rIdx = 0; rIdx < report.MissingMatrix.Count; rIdx++)
+                        {
+                            var row = report.MissingMatrix[rIdx];
+                            <tr>
+                                <td class="ds-matrix-row-lbl">@(rIdx + 1)</td>
+                                @for (var cIdx = 0; cIdx < report.Columns.Count; cIdx++)
+                                {
+                                    var isMissing = cIdx < row.Count && row[cIdx];
+                                    var colName = report.Columns[cIdx].DisplayName;
+                                    var statusLabel = isMissing ? L["quality.report.matrixMissing"].Value : L["quality.report.matrixPresent"].Value;
+                                    var tooltip = $"{string.Format(CultureInfo.CurrentCulture, L["quality.report.rowLabel"].Value, rIdx + 1)} · {colName}: {statusLabel}";
+                                    <td class="p-0">
+                                        <div class="ds-matrix-cell @(isMissing ? "ds-matrix-missing" : "ds-matrix-present")" title="@tooltip"></div>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+
+    <script type="application/json" id="qualityChartData">@Html.Raw(chartDataJson)</script>
+}
+
+@section Scripts {
+    @if (report is not null && string.IsNullOrWhiteSpace(Model.ErrorMessage))
+    {
+        <script src="~/js/quality.js" asp-append-version="true"></script>
+    }
+}

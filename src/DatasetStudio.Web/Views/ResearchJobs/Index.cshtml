@@ -1,0 +1,319 @@
+@model ResearchJobsIndexViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = L["research.title"].Value;
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    string TabUrl(ResearchJobStatus? s)
+    {
+        var qs = new List<string>();
+        if (s.HasValue) qs.Add($"status={s.Value}");
+        if (Model.SelectedProjectId.HasValue) qs.Add($"projectId={Model.SelectedProjectId.Value}");
+        return qs.Count > 0 ? $"/ResearchJobs?{string.Join("&", qs)}" : "/ResearchJobs";
+    }
+
+    var tabs = new (ResearchJobStatus? Status, string Label, int Count, string DotClass)[]
+    {
+        (null, L["research.tabs.all"].Value, Model.TotalCount, ""),
+        (ResearchJobStatus.Running, L["research.tabs.running"].Value, Model.RunningCount, "text-primary"),
+        (ResearchJobStatus.Queued, L["research.tabs.queued"].Value, Model.QueuedCount, "text-info"),
+        (ResearchJobStatus.Paused, L["research.tabs.paused"].Value, Model.PausedCount, "text-warning"),
+        (ResearchJobStatus.Completed, L["research.tabs.completed"].Value, Model.CompletedCount, "text-success"),
+        (ResearchJobStatus.Stopped, L["research.tabs.stopped"].Value, Model.StoppedCount, "text-secondary"),
+        (ResearchJobStatus.Failed, L["research.tabs.failed"].Value, Model.FailedCount, "text-danger")
+    };
+
+    var bootstrap = new
+    {
+        labels = new
+        {
+            live = L["research.details.live"].Value,
+            connecting = L["research.details.connecting"].Value,
+            stop = L["research.action.stop"].Value,
+            cancel = L["common.cancel"].Value,
+            confirmStopTitle = L["research.action.confirmStopTitle"].Value,
+            confirmStopBody = L["research.action.confirmStopBody"].Value,
+            actionFailed = L["research.action.failed"].Value
+        },
+        statusLabels = new
+        {
+            running = L["common.status.running"].Value,
+            queued = L["common.status.queued"].Value,
+            paused = L["common.status.paused"].Value,
+            stopped = L["common.status.stopped"].Value,
+            completed = L["common.status.completed"].Value,
+            failed = L["common.status.failed"].Value
+        }
+    };
+}
+
+@section Styles {
+    <style>
+        .ds-status-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+            padding: 0.35rem;
+            border-radius: 14px;
+            background: var(--ds-surface-subtle);
+            border: 1px solid var(--ds-border);
+        }
+        .ds-status-tab {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.42rem 0.85rem;
+            border-radius: 10px;
+            font-size: 0.83rem;
+            font-weight: 600;
+            color: var(--ds-text-secondary);
+            text-decoration: none;
+            transition: all var(--ds-transition);
+        }
+        .ds-status-tab:hover {
+            background: var(--ds-surface-hover);
+            color: var(--ds-text);
+        }
+        .ds-status-tab.active {
+            background: var(--ds-surface);
+            color: var(--ds-blue);
+            box-shadow: var(--ds-shadow-xs);
+        }
+        .ds-tab-count {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.1rem 0.45rem;
+            border-radius: 999px;
+            background: var(--ds-surface-hover);
+            color: var(--ds-text-muted);
+        }
+        .ds-status-tab.active .ds-tab-count {
+            background: rgba(59, 130, 246, 0.14);
+            color: var(--ds-blue);
+        }
+        .ds-job-card {
+            position: relative;
+            background: var(--ds-surface);
+            border: 1px solid var(--ds-border);
+            border-radius: var(--ds-radius-lg);
+            box-shadow: var(--ds-shadow-sm);
+            padding: 1.25rem 1.4rem;
+            transition: transform var(--ds-transition), box-shadow var(--ds-transition), border-color var(--ds-transition);
+        }
+        .ds-job-card:hover {
+            transform: translateY(-1px);
+            box-shadow: var(--ds-shadow-md);
+            border-color: var(--ds-border-strong);
+        }
+        .ds-job-card.is-running {
+            border-color: rgba(59, 130, 246, 0.38);
+            box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.12), var(--ds-shadow-sm);
+        }
+        .ds-job-metric {
+            padding: 0.45rem 0.75rem;
+            border-radius: 11px;
+            background: var(--ds-surface-subtle);
+            border: 1px solid var(--ds-border);
+            min-width: 96px;
+        }
+        .ds-job-metric-label {
+            font-size: 0.7rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: var(--ds-text-muted);
+        }
+        .ds-job-metric-val {
+            font-size: 0.96rem;
+            font-weight: 700;
+            color: var(--ds-text);
+            font-variant-numeric: tabular-nums;
+        }
+    </style>
+}
+
+<div data-ds-research-index="true">
+    <partial name="_PageHeader" model='(L["research.title"].Value, L["research.subtitle"].Value, L["research.newResearch"].Value, "/ResearchJobs/New", "bi-plus-lg")' />
+
+    @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+    {
+        <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage, "/ResearchJobs")' />
+    }
+    else
+    {
+        <!-- Filter & Live Bar -->
+        <div class="ds-toolbar mb-4">
+            <nav class="ds-status-tabs" aria-label="@L["common.status"]">
+                @foreach (var tab in tabs)
+                {
+                    var isActive = Model.SelectedStatus == tab.Status;
+                    <a href="@TabUrl(tab.Status)" class="ds-status-tab @(isActive ? "active" : "")">
+                        <span>@tab.Label</span>
+                        <span class="ds-tab-count">@tab.Count</span>
+                    </a>
+                }
+            </nav>
+
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <form method="get" action="/ResearchJobs" class="d-flex align-items-center gap-2 m-0">
+                    @if (Model.SelectedStatus.HasValue)
+                    {
+                        <input type="hidden" name="status" value="@Model.SelectedStatus.Value" />
+                    }
+                    <select name="projectId" class="form-select form-select-sm" style="min-width:190px;border-radius:10px;" onchange="this.form.submit()" aria-label="@L["research.filter.project"]">
+                        <option value="">@L["research.filter.allProjects"]</option>
+                        @foreach (var proj in Model.Projects)
+                        {
+                            <option value="@proj.Id" selected="@(Model.SelectedProjectId == proj.Id ? "selected" : null)">@proj.Name</option>
+                        }
+                    </select>
+                </form>
+
+                <span id="ds-index-live-pill" class="ds-badge ds-badge-slate">
+                    <span class="ds-dot"></span>
+                    <span data-pill-text>@L["research.details.connecting"]</span>
+                </span>
+            </div>
+        </div>
+
+        @if (Model.Jobs.Count == 0)
+        {
+            <div class="ds-card">
+                @if (Model.HasFilters)
+                {
+                    <partial name="_EmptyState" model='(L["research.empty.filteredTitle"].Value, L["research.empty.filteredDescription"].Value, "bi-funnel", L["research.filter.clear"].Value, "/ResearchJobs")' />
+                }
+                else
+                {
+                    <partial name="_EmptyState" model='(L["research.empty.title"].Value, L["research.empty.description"].Value, "bi-cpu", L["research.empty.cta"].Value, "/ResearchJobs/New")' />
+                }
+            </div>
+        }
+        else
+        {
+            <div class="d-flex flex-column gap-3">
+                @foreach (var job in Model.Jobs)
+                {
+                    var pct = Math.Clamp(job.ProgressPercent, 0, 100);
+                    var canPause = job.Status is ResearchJobStatus.Queued or ResearchJobStatus.Running;
+                    var canResume = job.Status is ResearchJobStatus.Paused or ResearchJobStatus.Stopped or ResearchJobStatus.Failed;
+                    var canStop = job.Status is ResearchJobStatus.Queued or ResearchJobStatus.Running or ResearchJobStatus.Paused;
+
+                    <article class="ds-job-card @(job.Status == ResearchJobStatus.Running ? "is-running" : "")"
+                             data-job-card="@job.Id"
+                             data-job-status="@job.Status"
+                             data-job-elapsed="@job.ElapsedSeconds">
+                        <div class="row g-3 align-items-center">
+                            <!-- Left: Identity -->
+                            <div class="col-12 col-xl-4 min-w-0">
+                                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                    <span data-field="status">
+                                        <partial name="_StatusBadge" model="job.Status" />
+                                    </span>
+                                    <span class="ds-badge @(job.Kind == JobKind.Import ? "ds-badge-purple" : "ds-badge-cyan")">
+                                        <i class="bi @(job.Kind == JobKind.Import ? "bi-upload" : "bi-stars")"></i>
+                                        @(job.Kind == JobKind.Import ? L["research.card.importBadge"] : L["research.card.researchBadge"])
+                                    </span>
+                                    @if (job.DurationMinutes is > 0)
+                                    {
+                                        <span class="small text-muted">@string.Format(L["research.card.durationTarget"].Value, job.DurationMinutes)</span>
+                                    }
+                                </div>
+
+                                <h5 class="fw-bold mb-1 text-truncate" style="letter-spacing:-0.02em;">
+                                    <a href="/ResearchJobs/Details/@job.Id" class="text-decoration-none" style="color:var(--ds-text);">@job.Name</a>
+                                </h5>
+
+                                <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
+                                    <a href="/Projects/Details/@job.ProjectId" class="text-decoration-none fw-medium">
+                                        <i class="bi bi-folder2-open me-1"></i>@job.ProjectName
+                                    </a>
+                                    @if (!string.IsNullOrWhiteSpace(job.Topic))
+                                    {
+                                        <span>·</span>
+                                        <span class="text-truncate" style="max-width:240px;" title="@job.Topic">@job.Topic</span>
+                                    }
+                                </div>
+                            </div>
+
+                            <!-- Middle: Progress + Metrics -->
+                            <div class="col-12 col-xl-5">
+                                <div class="d-flex justify-content-between align-items-center small mb-1">
+                                    <span class="text-muted fw-medium">@L["research.card.progress"]</span>
+                                    <span class="fw-bold" style="font-variant-numeric:tabular-nums;" data-field="progress-text">@pct.ToString("0")%</span>
+                                </div>
+                                <div class="ds-progress mb-3">
+                                    <div class="ds-progress-bar" data-field="progress-bar" style="width:@pct.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
+                                </div>
+
+                                <div class="d-flex flex-wrap gap-2">
+                                    <div class="ds-job-metric flex-grow-1">
+                                        <div class="ds-job-metric-label">@L["research.card.elapsed"]</div>
+                                        <div class="ds-job-metric-val" data-field="elapsed">@ResearchJobsIndexViewModel.FormatElapsed(job.ElapsedSeconds)</div>
+                                    </div>
+                                    <div class="ds-job-metric flex-grow-1">
+                                        <div class="ds-job-metric-label">@L["research.card.discovered"]</div>
+                                        <div class="ds-job-metric-val" data-field="discovered">@job.DiscoveredCount.ToString("N0")</div>
+                                    </div>
+                                    <div class="ds-job-metric flex-grow-1">
+                                        <div class="ds-job-metric-label">@L["research.card.processed"]</div>
+                                        <div class="ds-job-metric-val" data-field="processed">@job.ProcessedCount.ToString("N0")</div>
+                                    </div>
+                                    <div class="ds-job-metric flex-grow-1">
+                                        <div class="ds-job-metric-label">@L["research.card.records"]</div>
+                                        <div class="ds-job-metric-val text-primary" data-field="records">@job.RecordCount.ToString("N0")</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Right: Quick Actions -->
+                            <div class="col-12 col-xl-3 d-flex flex-wrap align-items-center justify-content-xl-end gap-2">
+                                <button type="button"
+                                        class="ds-btn-soft btn-sm @(canPause ? "" : "d-none")"
+                                        data-job-action="Pause"
+                                        data-job-id="@job.Id"
+                                        title="@L["research.action.pause"]">
+                                    <i class="bi bi-pause-fill"></i>
+                                </button>
+                                <button type="button"
+                                        class="ds-btn-soft btn-sm @(canResume ? "" : "d-none")"
+                                        data-job-action="Resume"
+                                        data-job-id="@job.Id"
+                                        title="@L["research.action.resume"]">
+                                    <i class="bi bi-play-fill"></i>
+                                </button>
+                                <button type="button"
+                                        class="ds-btn-soft btn-sm text-danger @(canStop ? "" : "d-none")"
+                                        data-job-action="Stop"
+                                        data-job-id="@job.Id"
+                                        title="@L["research.action.stop"]">
+                                    <i class="bi bi-stop-fill"></i>
+                                </button>
+                                <a href="/ResearchJobs/Details/@job.Id" class="ds-btn-gradient text-decoration-none">
+                                    <i class="bi bi-activity"></i>
+                                    <span>@L["research.card.open"]</span>
+                                </a>
+                            </div>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(job.LastError))
+                        {
+                            <div class="mt-3 pt-2 border-top small text-danger d-flex align-items-center gap-2" style="border-color:var(--ds-border)!important;">
+                                <i class="bi bi-exclamation-triangle-fill flex-shrink-0"></i>
+                                <span class="text-truncate" title="@job.LastError">@job.LastError</span>
+                            </div>
+                        }
+                    </article>
+                }
+            </div>
+        }
+    }
+</div>
+
+<script type="application/json" id="ds-index-bootstrap">
+    @Html.Raw(JsonSerializer.Serialize(bootstrap, jsonOptions))
+</script>
+
+@section Scripts {
+    <script src="~/js/research-live.js" asp-append-version="true"></script>
+}

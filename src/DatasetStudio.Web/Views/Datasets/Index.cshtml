@@ -1,0 +1,338 @@
+@model DatasetsIndexViewModel
+@{
+    ViewData["Title"] = L["datasets.title"].Value;
+}
+
+@section Styles {
+    <style>
+        .ds-dataset-card {
+            display: flex;
+            flex-direction: column;
+            gap: 0.9rem;
+            height: 100%;
+            border-radius: 18px;
+        }
+        .ds-dataset-card-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: var(--ds-text);
+            margin: 0;
+        }
+        .ds-dataset-card-title:hover {
+            color: var(--ds-blue);
+        }
+        .ds-dataset-meta-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 0.5rem;
+        }
+        .ds-dataset-meta-cell {
+            background: var(--ds-surface-subtle);
+            border: 1px solid var(--ds-border);
+            border-radius: 12px;
+            padding: 0.55rem 0.65rem;
+            text-align: center;
+        }
+        .ds-dataset-meta-val {
+            font-size: 1.05rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            color: var(--ds-text);
+            line-height: 1.2;
+        }
+        .ds-dataset-meta-lbl {
+            font-size: 0.7rem;
+            color: var(--ds-text-muted);
+            font-weight: 550;
+            margin-top: 0.12rem;
+        }
+        .ds-tabular {
+            font-variant-numeric: tabular-nums;
+        }
+        .ds-action-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 10px;
+            border: 1px solid var(--ds-border);
+            background: var(--ds-surface);
+            color: var(--ds-text-secondary);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.9rem;
+            transition: all var(--ds-transition);
+        }
+        .ds-action-icon:hover {
+            background: var(--ds-surface-hover);
+            border-color: var(--ds-border-strong);
+            color: var(--ds-blue);
+        }
+    </style>
+}
+
+<partial name="_PageHeader" model='(L["datasets.title"].Value, L["datasets.subtitle"].Value, L["datasets.index.empty.researchCta"].Value, "/ResearchJobs/New", "bi-plus-lg")' />
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage, "/Datasets")' />
+}
+else if (Model.Datasets.Count == 0)
+{
+    <div class="ds-card">
+        <div class="ds-empty">
+            <div class="ds-empty-icon">
+                <i class="bi bi-table"></i>
+            </div>
+            <h4>@L["datasets.index.empty.title"]</h4>
+            <p>@L["datasets.index.empty.description"]</p>
+            <div class="d-flex flex-wrap justify-content-center gap-2">
+                <a href="/Projects" class="ds-btn-soft text-decoration-none">
+                    <i class="bi bi-folder2-open"></i>
+                    <span>@L["datasets.index.empty.projectsCta"]</span>
+                </a>
+                <a href="/ResearchJobs/New" class="ds-btn-gradient text-decoration-none">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>@L["datasets.index.empty.researchCta"]</span>
+                </a>
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <!-- Summary KPI Strip -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-xl-3">
+            <partial name="_StatCard" model='(L["datasets.index.kpiDatasets"].Value, Model.TotalDatasets.ToString("N0"), "bi-database", "blue", (string?)null)' />
+        </div>
+        <div class="col-6 col-xl-3">
+            <partial name="_StatCard" model='(L["datasets.index.kpiRecords"].Value, Model.TotalRecords.ToString("N0"), "bi-table", "cyan", (string?)null)' />
+        </div>
+        <div class="col-6 col-xl-3">
+            <partial name="_StatCard" model='(L["datasets.index.kpiRaw"].Value, Model.TotalRawRecords.ToString("N0"), "bi-layers", "purple", (string?)null)' />
+        </div>
+        <div class="col-6 col-xl-3">
+            <partial name="_StatCard" model='(L["datasets.index.kpiDuplicates"].Value, Model.TotalDuplicates.ToString("N0"), "bi-copy", "emerald", (string?)null)' />
+        </div>
+    </div>
+
+    <!-- Filter & View Mode Toolbar -->
+    <div class="ds-toolbar">
+        <div class="ds-search-box flex-grow-1" style="max-width:380px;">
+            <i class="bi bi-search"></i>
+            <input type="search" id="ds-datasets-search" placeholder="@L["datasets.index.searchPlaceholder"]" aria-label="@L["datasets.index.searchPlaceholder"]" />
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <div class="ds-segmented" role="group" aria-label="View mode">
+                <button type="button" class="active" data-ds-view-btn="table">
+                    <i class="bi bi-table me-1"></i>@L["datasets.index.viewTable"]
+                </button>
+                <button type="button" data-ds-view-btn="cards">
+                    <i class="bi bi-grid-3x3-gap me-1"></i>@L["datasets.index.viewCards"]
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Table View -->
+    <div id="ds-datasets-table-view" class="ds-table-wrap">
+        <table class="ds-table align-middle">
+            <thead>
+                <tr>
+                    <th>@L["datasets.index.colDataset"]</th>
+                    <th class="text-end">@L["datasets.index.colRecords"]</th>
+                    <th class="text-end">@L["datasets.index.colRaw"]</th>
+                    <th class="text-end">@L["datasets.index.colVersions"]</th>
+                    <th class="text-center">@L["datasets.index.colDuplicates"]</th>
+                    <th>@L["datasets.index.colUpdated"]</th>
+                    <th class="text-end">@L["datasets.index.colActions"]</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var ds in Model.Datasets)
+                {
+                    var searchHaystack = $"{ds.ProjectName} {ds.Topic}".ToLowerInvariant();
+                    <tr data-ds-item data-search="@searchHaystack">
+                        <td>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:36px;height:36px;border-radius:11px;font-size:1rem;">
+                                    <i class="bi bi-table"></i>
+                                </span>
+                                <div class="min-w-0">
+                                    <a href="/Datasets/Details/@ds.ProjectId" class="fw-semibold d-block text-truncate" style="color:var(--ds-text);max-width:300px;">
+                                        @ds.ProjectName
+                                    </a>
+                                    <div class="small text-muted text-truncate" style="max-width:300px;">
+                                        @(string.IsNullOrWhiteSpace(ds.Topic) ? L["datasets.index.noTopic"].Value : ds.Topic)
+                                    </div>
+                                </div>
+                            </div>
+                        </td>
+                        <td class="text-end fw-semibold ds-tabular">@ds.RecordCount.ToString("N0")</td>
+                        <td class="text-end text-muted ds-tabular">@ds.RawRecordCount.ToString("N0")</td>
+                        <td class="text-end ds-tabular">
+                            <span class="ds-badge ds-badge-slate">v@(ds.VersionCount)</span>
+                        </td>
+                        <td class="text-center">
+                            @if (ds.DuplicateCount > 0)
+                            {
+                                <span class="ds-badge ds-badge-amber">
+                                    <i class="bi bi-copy"></i>@L["datasets.index.duplicateCount", ds.DuplicateCount]
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="ds-badge ds-badge-emerald">
+                                    <i class="bi bi-check2"></i>@L["datasets.index.clean"]
+                                </span>
+                            }
+                        </td>
+                        <td class="text-muted small text-nowrap">@ds.UpdatedAt.ToLocalTime().ToString("g")</td>
+                        <td class="text-end">
+                            <div class="d-inline-flex align-items-center gap-1">
+                                <a href="/Datasets/Details/@ds.ProjectId" class="ds-btn-soft py-1 px-2 text-decoration-none" style="font-size:0.78rem;border-radius:9px;">
+                                    <i class="bi bi-table"></i>
+                                    <span class="d-none d-xl-inline">@L["datasets.index.inspectGrid"]</span>
+                                </a>
+                                <a href="/Cleaning?projectId=@ds.ProjectId" class="ds-action-icon text-decoration-none" title="@L["datasets.index.cleaning"]">
+                                    <i class="bi bi-funnel"></i>
+                                </a>
+                                <a href="/Quality?projectId=@ds.ProjectId" class="ds-action-icon text-decoration-none" title="@L["datasets.index.quality"]">
+                                    <i class="bi bi-shield-check"></i>
+                                </a>
+                                <a href="/Datasets/Details/@ds.ProjectId?tab=grid&openExport=true" class="ds-action-icon text-decoration-none" title="@L["datasets.index.export"]">
+                                    <i class="bi bi-download"></i>
+                                </a>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Card View -->
+    <div id="ds-datasets-cards-view" class="row g-3 d-none">
+        @foreach (var ds in Model.Datasets)
+        {
+            var searchHaystack = $"{ds.ProjectName} {ds.Topic}".ToLowerInvariant();
+            <div class="col-12 col-md-6 col-xl-4" data-ds-item data-search="@searchHaystack">
+                <div class="ds-card ds-card-hover ds-dataset-card">
+                    <div class="d-flex align-items-start justify-content-between gap-2">
+                        <div class="d-flex align-items-center gap-2 min-w-0">
+                            <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:40px;height:40px;border-radius:12px;font-size:1.1rem;">
+                                <i class="bi bi-table"></i>
+                            </span>
+                            <div class="min-w-0">
+                                <a href="/Datasets/Details/@ds.ProjectId" class="ds-dataset-card-title d-block text-truncate text-decoration-none">
+                                    @ds.ProjectName
+                                </a>
+                                <div class="small text-muted text-truncate">
+                                    @(string.IsNullOrWhiteSpace(ds.Topic) ? L["datasets.index.noTopic"].Value : ds.Topic)
+                                </div>
+                            </div>
+                        </div>
+                        @if (ds.DuplicateCount > 0)
+                        {
+                            <span class="ds-badge ds-badge-amber">@L["datasets.index.duplicateCount", ds.DuplicateCount]</span>
+                        }
+                        else
+                        {
+                            <span class="ds-badge ds-badge-emerald">@L["datasets.index.clean"]</span>
+                        }
+                    </div>
+
+                    <div class="ds-dataset-meta-grid">
+                        <div class="ds-dataset-meta-cell">
+                            <div class="ds-dataset-meta-val">@ds.RecordCount.ToString("N0")</div>
+                            <div class="ds-dataset-meta-lbl">@L["datasets.index.colRecords"]</div>
+                        </div>
+                        <div class="ds-dataset-meta-cell">
+                            <div class="ds-dataset-meta-val">@ds.RawRecordCount.ToString("N0")</div>
+                            <div class="ds-dataset-meta-lbl">@L["datasets.index.colRaw"]</div>
+                        </div>
+                        <div class="ds-dataset-meta-cell">
+                            <div class="ds-dataset-meta-val">@ds.VersionCount</div>
+                            <div class="ds-dataset-meta-lbl">@L["datasets.index.colVersions"]</div>
+                        </div>
+                    </div>
+
+                    <div class="mt-auto pt-2 border-top d-flex align-items-center justify-content-between gap-2" style="border-color:var(--ds-border)!important;">
+                        <span class="small text-muted">@ds.UpdatedAt.ToLocalTime().ToString("g")</span>
+                        <div class="d-flex align-items-center gap-1">
+                            <a href="/Cleaning?projectId=@ds.ProjectId" class="ds-action-icon text-decoration-none" title="@L["datasets.index.cleaning"]">
+                                <i class="bi bi-funnel"></i>
+                            </a>
+                            <a href="/Quality?projectId=@ds.ProjectId" class="ds-action-icon text-decoration-none" title="@L["datasets.index.quality"]">
+                                <i class="bi bi-shield-check"></i>
+                            </a>
+                            <a href="/Datasets/Details/@ds.ProjectId?tab=grid&openExport=true" class="ds-action-icon text-decoration-none" title="@L["datasets.index.export"]">
+                                <i class="bi bi-download"></i>
+                            </a>
+                            <a href="/Datasets/Details/@ds.ProjectId" class="ds-btn-gradient py-1 px-2 text-decoration-none ms-1" style="font-size:0.78rem;border-radius:10px;">
+                                <i class="bi bi-box-arrow-up-right"></i>
+                                <span>@L["datasets.index.inspectGrid"]</span>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div id="ds-datasets-nomatch" class="ds-card text-center py-5 text-muted d-none">
+        <i class="bi bi-search fs-2 d-block mb-2 opacity-50"></i>
+        @L["datasets.index.noMatch"]
+    </div>
+
+    @section Scripts {
+        <script>
+            (function () {
+                const searchInput = document.getElementById('ds-datasets-search');
+                const tableView = document.getElementById('ds-datasets-table-view');
+                const cardsView = document.getElementById('ds-datasets-cards-view');
+                const noMatch = document.getElementById('ds-datasets-nomatch');
+                const viewBtns = document.querySelectorAll('[data-ds-view-btn]');
+                let currentView = 'table';
+
+                try {
+                    const saved = localStorage.getItem('ds-datasets-view');
+                    if (saved === 'cards' || saved === 'table') currentView = saved;
+                } catch { }
+
+                function applyView(mode) {
+                    currentView = mode;
+                    viewBtns.forEach(b => b.classList.toggle('active', b.dataset.dsViewBtn === mode));
+                    if (mode === 'cards') {
+                        tableView.classList.add('d-none');
+                        cardsView.classList.remove('d-none');
+                    } else {
+                        cardsView.classList.add('d-none');
+                        tableView.classList.remove('d-none');
+                    }
+                    try { localStorage.setItem('ds-datasets-view', mode); } catch { }
+                    filterItems();
+                }
+
+                function filterItems() {
+                    const q = (searchInput?.value || '').trim().toLowerCase();
+                    const container = currentView === 'cards' ? cardsView : tableView;
+                    const items = container.querySelectorAll('[data-ds-item]');
+                    let visible = 0;
+                    items.forEach(el => {
+                        const match = !q || (el.dataset.search || '').includes(q);
+                        el.classList.toggle('d-none', !match);
+                        if (match) visible++;
+                    });
+                    noMatch.classList.toggle('d-none', visible > 0);
+                    container.classList.toggle('d-none', visible === 0);
+                }
+
+                viewBtns.forEach(btn => btn.addEventListener('click', () => applyView(btn.dataset.dsViewBtn)));
+                searchInput?.addEventListener('input', filterItems);
+                applyView(currentView);
+            })();
+        </script>
+    }
+}

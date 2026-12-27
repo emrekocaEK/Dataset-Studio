@@ -81,6 +81,7 @@ public sealed class ExporterRoundTripTests
         using var csv = new CsvReader(reader, CultureInfo.InvariantCulture);
         Assert.True(await csv.ReadAsync());
         csv.ReadHeader();
+        Assert.NotNull(csv.HeaderRecord);
         Assert.Equal(["_record_id", "_source_url", "_split", "title", "count", "price", "active", "created"], csv.HeaderRecord);
 
         Assert.True(await csv.ReadAsync());
