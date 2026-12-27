@@ -1,21 +1,38 @@
 using System.Diagnostics;
-using Microsoft.AspNetCore.Mvc;
+using DatasetStudio.Application.Abstractions;
+using DatasetStudio.Web.Localization;
 using DatasetStudio.Web.Models;
+using DatasetStudio.Web.ViewModels;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Localization;
 
 namespace DatasetStudio.Web.Controllers;
 
-public class HomeController : Controller
+[Authorize]
+public sealed class HomeController : Controller
 {
-    public IActionResult Index()
+    private readonly IDashboardService _dashboardService;
+    private readonly IStringLocalizer<SharedResource> _localizer;
+
+    public HomeController(IDashboardService dashboardService, IStringLocalizer<SharedResource> localizer)
     {
-        return View();
+        _dashboardService = dashboardService;
+        _localizer = localizer;
     }
 
-    public IActionResult Privacy()
+    [HttpGet]
+    public async Task<IActionResult> Index(CancellationToken ct)
     {
-        return View();
+        var result = await _dashboardService.GetDashboardAsync(ct);
+        var model = result.IsSuccess
+            ? new DashboardViewModel { Data = result.Value }
+            : new DashboardViewModel { ErrorMessage = result.ErrorMessage ?? _localizer["dashboard.loadError"].Value };
+
+        return View(model);
     }
 
+    [AllowAnonymous]
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()
     {

@@ -1,0 +1,30 @@
+@model (string Label, string Value, string Icon, string Tone, string? Hint)
+@{
+    var tone = string.IsNullOrWhiteSpace(Model.Tone) ? "blue" : Model.Tone;
+    var strokeColor = tone switch
+    {
+        "cyan" => "#06b6d4",
+        "purple" => "#8b5cf6",
+        "emerald" => "#10b981",
+        _ => "#3b82f6"
+    };
+}
+<div class="ds-kpi-card">
+    <div class="d-flex align-items-start justify-content-between gap-2">
+        <div>
+            <div class="ds-kpi-label">@Model.Label</div>
+            <div class="ds-kpi-value">@Model.Value</div>
+            @if (!string.IsNullOrWhiteSpace(Model.Hint))
+            {
+                <div class="small text-muted">@Model.Hint</div>
+            }
+        </div>
+        <div class="ds-kpi-icon ds-kpi-icon-@tone">
+            <i class="bi @Model.Icon"></i>
+        </div>
+    </div>
+    <svg class="ds-kpi-sparkline" viewBox="0 0 120 28" fill="none" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M2 22 C 20 18, 30 8, 48 14 C 66 20, 78 6, 96 10 C 106 12, 112 7, 118 4"
+              stroke="@strokeColor" stroke-width="2.2" stroke-linecap="round" opacity="0.65" />
+    </svg>
+</div>

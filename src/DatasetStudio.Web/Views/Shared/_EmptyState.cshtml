@@ -1,0 +1,15 @@
+@model (string Title, string Description, string? Icon, string? ActionText, string? ActionUrl)
+<div class="ds-empty">
+    <div class="ds-empty-icon">
+        <i class="bi @(string.IsNullOrWhiteSpace(Model.Icon) ? "bi-inbox" : Model.Icon)"></i>
+    </div>
+    <h4>@Model.Title</h4>
+    <p>@Model.Description</p>
+    @if (!string.IsNullOrWhiteSpace(Model.ActionText) && !string.IsNullOrWhiteSpace(Model.ActionUrl))
+    {
+        <a href="@Model.ActionUrl" class="ds-btn-gradient text-decoration-none">
+            <i class="bi bi-plus-lg"></i>
+            <span>@Model.ActionText</span>
+        </a>
+    }
+</div>

@@ -1,0 +1,22 @@
+@model object?
+@{
+    var raw = Model?.ToString() ?? "Unknown";
+    var (badgeClass, label, pulse) = raw switch
+    {
+        "Running" => ("ds-badge-blue", L["common.status.running"].Value, true),
+        "Queued" => ("ds-badge-cyan", L["common.status.queued"].Value, false),
+        "Paused" => ("ds-badge-amber", L["common.status.paused"].Value, false),
+        "Stopped" => ("ds-badge-slate", L["common.status.stopped"].Value, false),
+        "Completed" => ("ds-badge-emerald", L["common.status.completed"].Value, false),
+        "Failed" => ("ds-badge-rose", L["common.status.failed"].Value, false),
+        "Pending" => ("ds-badge-slate", L["common.status.pending"].Value, false),
+        "Fetching" => ("ds-badge-blue", L["common.status.fetching"].Value, true),
+        "Done" => ("ds-badge-emerald", L["common.status.done"].Value, false),
+        "Skipped" => ("ds-badge-amber", L["common.status.skipped"].Value, false),
+        _ => ("ds-badge-slate", raw, false)
+    };
+}
+<span class="ds-badge @badgeClass">
+    <span class="ds-dot @(pulse ? "ds-dot-pulse" : "")"></span>
+    <span>@label</span>
+</span>

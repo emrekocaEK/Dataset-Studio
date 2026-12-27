@@ -1,0 +1,17 @@
+@model (string Title, string Message, string? RetryUrl)
+<div class="ds-card border-danger-subtle">
+    <div class="ds-empty py-4">
+        <div class="ds-empty-icon" style="background:rgba(239,68,68,0.14);color:#ef4444;">
+            <i class="bi bi-exclamation-triangle"></i>
+        </div>
+        <h5>@(string.IsNullOrWhiteSpace(Model.Title) ? L["common.errorTitle"].Value : Model.Title)</h5>
+        <p class="mb-3">@Model.Message</p>
+        @if (!string.IsNullOrWhiteSpace(Model.RetryUrl))
+        {
+            <a href="@Model.RetryUrl" class="ds-btn-soft text-decoration-none">
+                <i class="bi bi-arrow-clockwise"></i>
+                <span>@L["common.retry"]</span>
+            </a>
+        }
+    </div>
+</div>

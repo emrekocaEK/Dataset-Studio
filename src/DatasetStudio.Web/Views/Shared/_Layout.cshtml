@@ -1,50 +1,247 @@
-﻿<!DOCTYPE html>
-<html lang="en">
+﻿@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@inject Microsoft.AspNetCore.Identity.UserManager<DatasetStudio.Infrastructure.Identity.AppUser> UserManager
+@{
+    var currentCulture = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
+    if (currentCulture != "en") currentCulture = "tr";
+    var pageTitle = ViewData["Title"] as string ?? L["common.appName"].Value;
+    var path = Context.Request.Path.Value ?? "/";
+    var returnUrl = Context.Request.Path + Context.Request.QueryString;
+    var csrfToken = Antiforgery.GetAndStoreTokens(Context).RequestToken;
+
+    string displayName = User.Identity?.Name ?? "User";
+    string userEmail = "";
+    string initials = "DS";
+    if (User.Identity?.IsAuthenticated ?? false)
+    {
+        var appUser = await UserManager.GetUserAsync(User);
+        if (appUser is not null)
+        {
+            displayName = string.IsNullOrWhiteSpace(appUser.DisplayName) ? (appUser.UserName ?? "User") : appUser.DisplayName;
+            userEmail = appUser.Email ?? "";
+        }
+        var parts = displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        initials = parts.Length >= 2
+            ? $"{parts[0][0]}{parts[^1][0]}"
+            : (displayName.Length >= 2 ? displayName[..2] : displayName);
+    }
+
+    bool IsActive(string href)
+    {
+        if (href == "/") return path == "/" || path.StartsWith("/Home", StringComparison.OrdinalIgnoreCase);
+        return path.StartsWith(href, StringComparison.OrdinalIgnoreCase);
+    }
+
+    var navItems = new (string Href, string Icon, string LabelKey)[]
+    {
+        ("/", "bi-grid-1x2-fill", "nav.dashboard"),
+        ("/Projects", "bi-folder2-open", "nav.projects"),
+        ("/Discovery", "bi-compass", "nav.discovery"),
+        ("/ResearchJobs", "bi-cpu", "nav.researchJobs"),
+        ("/Datasets", "bi-table", "nav.datasets"),
+        ("/Cleaning", "bi-funnel", "nav.cleaning"),
+        ("/Quality", "bi-shield-check", "nav.quality"),
+        ("/History", "bi-clock-history", "nav.history"),
+        ("/Settings", "bi-sliders", "nav.settings")
+    };
+}
+<!DOCTYPE html>
+<html lang="@currentCulture" data-theme="light">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - DatasetStudio.Web</title>
-    <script type="importmap"></script>
+    <meta name="csrf-token" content="@csrfToken" />
+    <title>@pageTitle — @L["common.appName"]</title>
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('ds-theme');
+                if (t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                }
+            } catch (e) { }
+        })();
+    </script>
+    <link rel="stylesheet" href="~/lib/inter/inter.css" />
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
-    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
-    <link rel="stylesheet" href="~/DatasetStudio.Web.styles.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/lib/bootstrap-icons/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="~/css/app.css" asp-append-version="true" />
+    @await RenderSectionAsync("Styles", required: false)
 </head>
 <body>
-    <header>
-        <nav class="navbar navbar-expand-sm navbar-toggleable-sm navbar-light bg-white border-bottom box-shadow mb-3">
-            <div class="container-fluid">
-                <a class="navbar-brand" asp-area="" asp-controller="Home" asp-action="Index">DatasetStudio.Web</a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target=".navbar-collapse" aria-controls="navbarSupportedContent"
-                        aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
+<div class="ds-shell">
+    <!-- Desktop Fixed Sidebar -->
+    <aside class="ds-sidebar" aria-label="@L["nav.menu"]">
+        <a href="/" class="ds-brand">
+            <span class="ds-brand-mark"><i class="bi bi-database-fill-gear"></i></span>
+            <span class="ds-brand-text">
+                <span>@L["common.appName"]</span>
+                <small>AI Analytics</small>
+            </span>
+        </a>
+
+        <div class="ds-nav-section">@L["nav.mainSection"]</div>
+        <ul class="ds-nav">
+            @foreach (var item in navItems)
+            {
+                <li>
+                    <a href="@item.Href" class="ds-nav-link @(IsActive(item.Href) ? "active" : "")">
+                        <i class="bi @item.Icon"></i>
+                        <span>@L[item.LabelKey]</span>
+                    </a>
+                </li>
+            }
+        </ul>
+
+        <div class="ds-sidebar-footer">
+            <div class="ds-user-card">
+                <a href="/Account/Profile" class="d-flex align-items-center gap-2 flex-grow-1 text-decoration-none min-w-0">
+                    <span class="ds-avatar">@initials</span>
+                    <span class="ds-user-meta">
+                        <span class="ds-user-name d-block">@displayName</span>
+                        <span class="ds-user-email d-block">@userEmail</span>
+                    </span>
+                </a>
+                <form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="ds-icon-btn" style="width:32px;height:32px;border-radius:10px;" title="@L["common.signOut"]">
+                        <i class="bi bi-box-arrow-right"></i>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Mobile Offcanvas Sidebar -->
+    <div class="offcanvas offcanvas-start" tabindex="-1" id="dsMobileSidebar" style="width:280px;">
+        <div class="offcanvas-header border-bottom" style="border-color:var(--ds-border)!important;">
+            <a href="/" class="ds-brand p-0">
+                <span class="ds-brand-mark"><i class="bi bi-database-fill-gear"></i></span>
+                <span class="ds-brand-text">
+                    <span>@L["common.appName"]</span>
+                    <small>AI Analytics</small>
+                </span>
+            </a>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="@L["common.close"]"></button>
+        </div>
+        <div class="offcanvas-body d-flex flex-column p-3">
+            <div class="ds-nav-section">@L["nav.mainSection"]</div>
+            <ul class="ds-nav">
+                @foreach (var item in navItems)
+                {
+                    <li>
+                        <a href="@item.Href" class="ds-nav-link @(IsActive(item.Href) ? "active" : "")">
+                            <i class="bi @item.Icon"></i>
+                            <span>@L[item.LabelKey]</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+            <div class="ds-sidebar-footer">
+                <div class="ds-user-card">
+                    <a href="/Account/Profile" class="d-flex align-items-center gap-2 flex-grow-1 text-decoration-none min-w-0">
+                        <span class="ds-avatar">@initials</span>
+                        <span class="ds-user-meta">
+                            <span class="ds-user-name d-block">@displayName</span>
+                            <span class="ds-user-email d-block">@userEmail</span>
+                        </span>
+                    </a>
+                    <form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="ds-icon-btn" style="width:32px;height:32px;border-radius:10px;" title="@L["common.signOut"]">
+                            <i class="bi bi-box-arrow-right"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Column -->
+    <div class="ds-main">
+        <header class="ds-topbar">
+            <div class="ds-topbar-left">
+                <button type="button" class="ds-icon-btn d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#dsMobileSidebar" aria-label="@L["nav.menu"]">
+                    <i class="bi bi-list fs-5"></i>
                 </button>
-                <div class="navbar-collapse collapse d-sm-inline-flex justify-content-between">
-                    <ul class="navbar-nav flex-grow-1">
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Index">Home</a>
+                <div class="ds-breadcrumb-title">@pageTitle</div>
+                <form action="/Projects" method="get" class="ds-search-box ms-3 d-none d-xl-block">
+                    <i class="bi bi-search"></i>
+                    <input type="search" name="search" placeholder="@L["common.search"]" value="@Context.Request.Query["search"]" aria-label="@L["common.search"]" />
+                </form>
+            </div>
+
+            <div class="ds-topbar-right">
+                <form asp-controller="Culture" asp-action="Set" method="post" class="m-0">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="@returnUrl" />
+                    <div class="ds-lang-pill" role="group" aria-label="@L["common.language"]">
+                        <button type="submit" name="culture" value="tr" class="@(currentCulture == "tr" ? "active" : "")">TR</button>
+                        <button type="submit" name="culture" value="en" class="@(currentCulture == "en" ? "active" : "")">EN</button>
+                    </div>
+                </form>
+
+                <button type="button" class="ds-icon-btn" data-ds-theme-toggle title="@L["common.toggleTheme"]" aria-label="@L["common.toggleTheme"]">
+                    <i class="bi bi-moon-stars-fill"></i>
+                </button>
+
+                <a href="/ResearchJobs/New" class="ds-btn-gradient d-none d-sm-inline-flex text-decoration-none">
+                    <i class="bi bi-plus-lg"></i>
+                    <span>@L["common.newResearch"]</span>
+                </a>
+
+                <div class="dropdown">
+                    <button type="button" class="btn p-0 border-0 bg-transparent" data-bs-toggle="dropdown" aria-expanded="false">
+                        <span class="ds-avatar">@initials</span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow-lg border-0 mt-2" style="border-radius:14px;min-width:220px;padding:0.45rem;">
+                        <li class="px-3 py-2">
+                            <div class="fw-semibold small" style="color:var(--ds-text);">@displayName</div>
+                            <div class="text-muted" style="font-size:0.75rem;">@userEmail</div>
                         </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
+                        <li><hr class="dropdown-divider my-1" /></li>
+                        <li>
+                            <a class="dropdown-item rounded-2 py-2 d-flex align-items-center gap-2" href="/Account/Profile">
+                                <i class="bi bi-person"></i><span>@L["common.profile"]</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item rounded-2 py-2 d-flex align-items-center gap-2" href="/Settings">
+                                <i class="bi bi-sliders"></i><span>@L["nav.settings"]</span>
+                            </a>
+                        </li>
+                        <li><hr class="dropdown-divider my-1" /></li>
+                        <li>
+                            <form asp-controller="Account" asp-action="Logout" method="post" class="m-0">
+                                @Html.AntiForgeryToken()
+                                <button type="submit" class="dropdown-item rounded-2 py-2 d-flex align-items-center gap-2 text-danger">
+                                    <i class="bi bi-box-arrow-right"></i><span>@L["common.signOut"]</span>
+                                </button>
+                            </form>
                         </li>
                     </ul>
                 </div>
             </div>
-        </nav>
-    </header>
-    <div class="container">
-        <main role="main" class="pb-3">
+        </header>
+
+        <main class="ds-content">
             @RenderBody()
         </main>
     </div>
+</div>
 
-    <footer class="border-top footer text-muted">
-        <div class="container">
-            &copy; 2026 - DatasetStudio.Web - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
-        </div>
-    </footer>
-    <script src="~/lib/jquery/dist/jquery.min.js"></script>
-    <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="~/js/site.js" asp-append-version="true"></script>
-    @await RenderSectionAsync("Scripts", required: false)
+<!-- Flash TempData Toast Bridge -->
+<div id="ds-flash-data" class="d-none"
+     data-success="@TempData["Success"]"
+     data-error="@TempData["Error"]"
+     data-warning="@TempData["Warning"]"
+     data-info="@TempData["Info"]"></div>
+
+<script src="~/lib/jquery/dist/jquery.min.js"></script>
+<script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="~/lib/signalr/signalr.min.js"></script>
+<script src="~/lib/chartjs/chart.umd.min.js"></script>
+<script src="~/js/app.js" asp-append-version="true"></script>
+<script src="~/js/charts.js" asp-append-version="true"></script>
+@await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

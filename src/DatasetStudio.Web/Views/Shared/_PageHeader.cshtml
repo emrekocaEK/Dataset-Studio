@@ -1,0 +1,19 @@
+@model (string Title, string? Subtitle, string? ActionText, string? ActionUrl, string? ActionIcon)
+<div class="ds-page-header">
+    <div>
+        <h1 class="ds-page-title">@Model.Title</h1>
+        @if (!string.IsNullOrWhiteSpace(Model.Subtitle))
+        {
+            <p class="ds-page-subtitle">@Model.Subtitle</p>
+        }
+    </div>
+    @if (!string.IsNullOrWhiteSpace(Model.ActionText) && !string.IsNullOrWhiteSpace(Model.ActionUrl))
+    {
+        <div>
+            <a href="@Model.ActionUrl" class="ds-btn-gradient text-decoration-none">
+                <i class="bi @(string.IsNullOrWhiteSpace(Model.ActionIcon) ? "bi-plus-lg" : Model.ActionIcon)"></i>
+                <span>@Model.ActionText</span>
+            </a>
+        </div>
+    }
+</div>

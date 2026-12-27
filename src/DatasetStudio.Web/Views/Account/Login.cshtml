@@ -1,0 +1,53 @@
+@model LoginViewModel
+@{
+    Layout = "_AuthLayout";
+    ViewData["Title"] = L["account.login.title"].Value;
+}
+
+<div class="mb-4">
+    <h2 class="fw-bold mb-1" style="letter-spacing:-0.03em;">@L["account.login.title"]</h2>
+    <p class="text-muted small mb-0">@L["account.login.subtitle"]</p>
+</div>
+
+@if (!ViewData.ModelState.IsValid)
+{
+    <div class="alert alert-danger rounded-3 py-2 px-3 small mb-3" role="alert">
+        <div asp-validation-summary="ModelOnly" class="mb-0"></div>
+    </div>
+}
+
+<form asp-action="Login" method="post" data-loading>
+    @Html.AntiForgeryToken()
+    <input type="hidden" asp-for="ReturnUrl" />
+
+    <div class="mb-3">
+        <label asp-for="EmailOrUsername" class="form-label">@L["account.login.emailOrUsername"]</label>
+        <input asp-for="EmailOrUsername" class="form-control" autocomplete="username" autofocus />
+        <span asp-validation-for="EmailOrUsername" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Password" class="form-label">@L["account.login.password"]</label>
+        <input asp-for="Password" class="form-control" autocomplete="current-password" />
+        <span asp-validation-for="Password" class="text-danger small"></span>
+    </div>
+
+    <div class="form-check mb-4">
+        <input asp-for="RememberMe" class="form-check-input" />
+        <label asp-for="RememberMe" class="form-check-label small text-muted">@L["account.login.rememberMe"]</label>
+    </div>
+
+    <button type="submit" class="ds-btn-gradient w-100 py-2">
+        <span>@L["account.login.submit"]</span>
+        <i class="bi bi-arrow-right"></i>
+    </button>
+</form>
+
+<div class="text-center mt-4 small text-muted">
+    @L["account.login.noAccount"]
+    <a asp-action="Register" class="fw-semibold ms-1">@L["account.login.registerLink"]</a>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

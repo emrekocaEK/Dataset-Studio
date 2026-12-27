@@ -1,0 +1,13 @@
+{
+  "nav.dashboard": "Dashboard",
+  "nav.projects": "Projects",
+  "nav.discovery": "Data Discovery",
+  "nav.researchJobs": "Research Jobs",
+  "nav.datasets": "Datasets",
+  "nav.cleaning": "Data Cleaning",
+  "nav.quality": "Quality Analysis",
+  "nav.history": "History",
+  "nav.settings": "Settings",
+  "nav.menu": "Menu",
+  "nav.mainSection": "Workspace"
+}

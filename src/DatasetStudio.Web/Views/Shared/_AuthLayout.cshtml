@@ -1,0 +1,114 @@
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@{
+    var currentCulture = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
+    if (currentCulture != "en") currentCulture = "tr";
+    var pageTitle = ViewData["Title"] as string ?? L["common.appName"].Value;
+    var returnUrl = Context.Request.Path + Context.Request.QueryString;
+    var csrfToken = Antiforgery.GetAndStoreTokens(Context).RequestToken;
+}
+<!DOCTYPE html>
+<html lang="@currentCulture" data-theme="light">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="csrf-token" content="@csrfToken" />
+    <title>@pageTitle — @L["common.appName"]</title>
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('ds-theme');
+                if (t === 'dark' || (!t && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                }
+            } catch (e) { }
+        })();
+    </script>
+    <link rel="stylesheet" href="~/lib/inter/inter.css" />
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/lib/bootstrap-icons/bootstrap-icons.min.css" />
+    <link rel="stylesheet" href="~/css/app.css" asp-append-version="true" />
+    @await RenderSectionAsync("Styles", required: false)
+</head>
+<body>
+<div class="ds-auth-wrapper">
+    <section class="ds-auth-hero">
+        <div class="ds-auth-hero-content">
+            <a href="/" class="ds-brand text-white p-0">
+                <span class="ds-brand-mark"><i class="bi bi-database-fill-gear"></i></span>
+                <span class="ds-brand-text">
+                    <span class="text-white">@L["common.appName"]</span>
+                    <small style="color:rgba(226,232,240,0.72);">AI Analytics Platform</small>
+                </span>
+            </a>
+        </div>
+
+        <div class="ds-auth-hero-content my-auto py-5">
+            <h1 class="display-6 fw-bold mb-3" style="letter-spacing:-0.03em;line-height:1.15;">
+                @L["account.hero.title"]
+            </h1>
+            <p class="mb-4" style="color:rgba(226,232,240,0.82);font-size:1rem;max-width:500px;line-height:1.6;">
+                @L["account.hero.description"]
+            </p>
+            <div class="d-flex flex-column gap-3" style="max-width:440px;">
+                <div class="ds-auth-hero-feature">
+                    <i class="bi bi-compass text-info fs-5"></i>
+                    <span>@L["account.hero.feature1"]</span>
+                </div>
+                <div class="ds-auth-hero-feature">
+                    <i class="bi bi-table text-primary fs-5"></i>
+                    <span>@L["account.hero.feature2"]</span>
+                </div>
+                <div class="ds-auth-hero-feature">
+                    <i class="bi bi-activity" style="color:#a78bfa;font-size:1.25rem;"></i>
+                    <span>@L["account.hero.feature3"]</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="ds-auth-hero-content small" style="color:rgba(226,232,240,0.58);">
+            &copy; @DateTime.UtcNow.Year @L["common.appName"]
+        </div>
+    </section>
+
+    <section class="ds-auth-panel">
+        <div class="ds-auth-topbar">
+            <form asp-controller="Culture" asp-action="Set" method="post" class="m-0">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnUrl" value="@returnUrl" />
+                <div class="ds-lang-pill">
+                    <button type="submit" name="culture" value="tr" class="@(currentCulture == "tr" ? "active" : "")">TR</button>
+                    <button type="submit" name="culture" value="en" class="@(currentCulture == "en" ? "active" : "")">EN</button>
+                </div>
+            </form>
+            <button type="button" class="ds-icon-btn" data-ds-theme-toggle aria-label="@L["common.toggleTheme"]">
+                <i class="bi bi-moon-stars-fill"></i>
+            </button>
+        </div>
+
+        <div class="ds-glass ds-auth-card">
+            <div class="d-lg-none mb-4">
+                <a href="/" class="ds-brand p-0">
+                    <span class="ds-brand-mark"><i class="bi bi-database-fill-gear"></i></span>
+                    <span class="ds-brand-text">
+                        <span>@L["common.appName"]</span>
+                        <small>AI Analytics</small>
+                    </span>
+                </a>
+            </div>
+            @RenderBody()
+        </div>
+    </section>
+</div>
+
+<div id="ds-flash-data" class="d-none"
+     data-success="@TempData["Success"]"
+     data-error="@TempData["Error"]"
+     data-warning="@TempData["Warning"]"
+     data-info="@TempData["Info"]"></div>
+
+<script src="~/lib/jquery/dist/jquery.min.js"></script>
+<script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="~/js/app.js" asp-append-version="true"></script>
+@await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

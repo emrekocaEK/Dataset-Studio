@@ -1,0 +1,12 @@
+@model int
+@{
+    var rows = Model > 0 ? Model : 4;
+}
+<div class="ds-card" aria-busy="true" aria-label="@L["common.loading"]">
+    <div class="ds-skeleton mb-3" style="height:22px;width:36%;"></div>
+    @for (var i = 0; i < rows; i++)
+    {
+        var width = i % 2 == 0 ? "100%" : "82%";
+        <div class="ds-skeleton mb-2" style="height:14px;width:@width;"></div>
+    }
+</div>

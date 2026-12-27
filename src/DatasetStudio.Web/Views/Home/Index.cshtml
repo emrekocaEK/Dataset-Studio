@@ -1,8 +1,251 @@
-﻿@{
-    ViewData["Title"] = "Home Page";
+﻿@model DashboardViewModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = L["dashboard.title"].Value;
+    var data = Model.Data;
+    var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
-</div>
+<partial name="_PageHeader" model='(L["dashboard.title"].Value, L["dashboard.subtitle"].Value, L["common.newResearch"].Value, "/ResearchJobs/New", "bi-plus-lg")' />
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage, "/")' />
+}
+else if (data is null || !Model.HasProjects)
+{
+    <div class="ds-card">
+        <partial name="_EmptyState" model='(L["dashboard.empty.title"].Value, L["dashboard.empty.description"].Value, "bi-rocket-takeoff", L["dashboard.empty.cta"].Value, "/Projects/Create")' />
+    </div>
+}
+else
+{
+    <!-- Live Status Pill -->
+    <div class="d-flex justify-content-end mb-3" style="margin-top:-0.75rem;">
+        <span id="ds-live-pill" class="ds-badge ds-badge-slate">
+            <span class="ds-dot"></span>
+            <span>@L["dashboard.liveConnected"]</span>
+        </span>
+    </div>
+
+    <!-- 4 KPI Stat Cards -->
+    <div class="row g-3 mb-4">
+        <div class="col-12 col-sm-6 col-xl-3">
+            <partial name="_StatCard" model='(L["dashboard.kpi.totalDatasets"].Value, data.TotalDatasets.ToString("N0"), "bi-folder2-open", "blue", L["dashboard.kpi.acrossProjects"].Value)' />
+        </div>
+        <div class="col-12 col-sm-6 col-xl-3">
+            <partial name="_StatCard" model='(L["dashboard.kpi.totalRecords"].Value, data.TotalRecords.ToString("N0"), "bi-table", "cyan", L["dashboard.kpi.indexedItems"].Value)' />
+        </div>
+        <div class="col-12 col-sm-6 col-xl-3">
+            <partial name="_StatCard" model='(L["dashboard.kpi.runningJobs"].Value, data.RunningJobs.ToString("N0"), "bi-cpu", "purple", L["dashboard.kpi.activeNow"].Value)' />
+        </div>
+        <div class="col-12 col-sm-6 col-xl-3">
+            <partial name="_StatCard" model='(L["dashboard.kpi.totalSources"].Value, data.TotalSources.ToString("N0"), "bi-globe2", "emerald", L["dashboard.kpi.discoveredUrls"].Value)' />
+        </div>
+    </div>
+
+    <!-- Charts Row -->
+    <div class="row g-3 mb-4">
+        <div class="col-12 col-xl-8">
+            <div class="ds-card h-100">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["dashboard.chart.activityTitle"]</h5>
+                        <div class="small text-muted">@L["dashboard.chart.activitySubtitle"]</div>
+                    </div>
+                </div>
+                <div style="position:relative;height:270px;">
+                    <canvas id="ds-activity-chart"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-xl-4">
+            <div class="ds-card h-100">
+                <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
+                    <div>
+                        <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["dashboard.chart.sourcesTitle"]</h5>
+                        <div class="small text-muted">@L["dashboard.chart.sourcesSubtitle"]</div>
+                    </div>
+                    <div class="ds-segmented" role="group">
+                        <button type="button" class="active" data-source-mode="method">@L["dashboard.chart.byMethod"]</button>
+                        <button type="button" data-source-mode="format">@L["dashboard.chart.byFormat"]</button>
+                    </div>
+                </div>
+                <div style="position:relative;height:270px;">
+                    <canvas id="ds-sources-chart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Action + Live Lists Row -->
+    <div class="row g-3">
+        <!-- Quick New Research -->
+        <div class="col-12 col-lg-4">
+            <div class="ds-card h-100" style="background:var(--ds-gradient-soft);border-color:rgba(59,130,246,0.2);">
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:38px;height:38px;font-size:1.05rem;">
+                        <i class="bi bi-stars"></i>
+                    </span>
+                    <div>
+                        <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["dashboard.quickResearch.title"]</h5>
+                        <div class="small text-muted">@L["dashboard.quickResearch.subtitle"]</div>
+                    </div>
+                </div>
+
+                <form action="/ResearchJobs/New" method="get" class="mt-3">
+                    <div class="mb-3">
+                        <label class="form-label" for="quick-topic">@L["dashboard.quickResearch.topicLabel"]</label>
+                        <input id="quick-topic" name="topic" type="text" class="form-control"
+                               placeholder="@L["dashboard.quickResearch.topicPlaceholder"]" required />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="quick-project">@L["dashboard.quickResearch.projectLabel"]</label>
+                        <select id="quick-project" name="projectId" class="form-select" required>
+                            <option value="">@L["dashboard.quickResearch.selectProject"]</option>
+                            @foreach (var proj in data.RecentProjects)
+                            {
+                                <option value="@proj.Id">@proj.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <button type="submit" class="ds-btn-gradient w-100">
+                        <i class="bi bi-play-fill fs-5"></i>
+                        <span>@L["dashboard.quickResearch.start"]</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- Active Jobs Mini-List -->
+        <div class="col-12 col-lg-4">
+            <div class="ds-card h-100">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["dashboard.activeJobs.title"]</h5>
+                    <a href="/ResearchJobs" class="small fw-semibold">@L["common.viewAll"]</a>
+                </div>
+                @if (data.ActiveJobs.Count == 0)
+                {
+                    <div class="text-center text-muted py-4 small">
+                        <i class="bi bi-check2-circle fs-2 d-block mb-2 opacity-50"></i>
+                        @L["dashboard.activeJobs.empty"]
+                    </div>
+                }
+                else
+                {
+                    <div class="d-flex flex-column gap-3">
+                        @foreach (var job in data.ActiveJobs.Take(5))
+                        {
+                            var pct = Math.Clamp(job.ProgressPercent, 0, 100);
+                            <a href="/ResearchJobs/@job.Id" class="text-decoration-none p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);color:inherit;">
+                                <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+                                    <span class="fw-semibold small text-truncate">@job.Name</span>
+                                    <partial name="_StatusBadge" model="job.Status" />
+                                </div>
+                                <div class="d-flex justify-content-between text-muted mb-1" style="font-size:0.74rem;">
+                                    <span class="text-truncate">@job.ProjectName</span>
+                                    <span>@job.RecordCount @L["common.records"] · @pct.ToString("0")%</span>
+                                </div>
+                                <div class="ds-progress">
+                                    <div class="ds-progress-bar" style="width:@pct.ToString("0.#", CultureInfo.InvariantCulture)%;"></div>
+                                </div>
+                            </a>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Recent Activity Feed -->
+        <div class="col-12 col-lg-4">
+            <div class="ds-card h-100">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">@L["dashboard.recentActivity.title"]</h5>
+                    <a href="/History" class="small fw-semibold">@L["common.viewAll"]</a>
+                </div>
+                @if (data.RecentActivity.Count == 0)
+                {
+                    <div class="text-center text-muted py-4 small">
+                        <i class="bi bi-clock-history fs-2 d-block mb-2 opacity-50"></i>
+                        @L["dashboard.recentActivity.empty"]
+                    </div>
+                }
+                else
+                {
+                    <div class="ds-feed">
+                        @foreach (var item in data.RecentActivity.Take(6))
+                        {
+                            <div class="ds-feed-item">
+                                <span class="ds-feed-dot"><i class="bi bi-activity"></i></span>
+                                <div class="min-w-0 flex-grow-1">
+                                    <div class="small fw-semibold text-truncate">@item.Action</div>
+                                    <div class="text-muted" style="font-size:0.74rem;">
+                                        @item.UserName · @item.EntityType · @item.Timestamp.ToLocalTime().ToString("g")
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    @section Scripts {
+        <script>
+            (function () {
+                const recordsByDay = @Html.Raw(JsonSerializer.Serialize(data.RecordsByDay, jsonOptions));
+                const jobsByDay = @Html.Raw(JsonSerializer.Serialize(data.JobsByDay, jsonOptions));
+                const sourcesByMethod = @Html.Raw(JsonSerializer.Serialize(data.SourcesByMethod, jsonOptions));
+                const sourcesByFormat = @Html.Raw(JsonSerializer.Serialize(data.SourcesByFormat, jsonOptions));
+
+                const recordsLabel = @Html.Raw(JsonSerializer.Serialize(L["dashboard.chart.recordsSeries"].Value));
+                const jobsLabel = @Html.Raw(JsonSerializer.Serialize(L["dashboard.chart.jobsSeries"].Value));
+                const noSourcesLabel = @Html.Raw(JsonSerializer.Serialize(L["dashboard.chart.noSources"].Value));
+
+                if (window.DSCharts) {
+                    window.DSCharts.initActivityChart('ds-activity-chart', recordsByDay, jobsByDay, {
+                        records: recordsLabel,
+                        jobs: jobsLabel
+                    });
+                    window.DSCharts.initSourcesChart('ds-sources-chart', sourcesByMethod, noSourcesLabel);
+
+                    document.querySelectorAll('[data-source-mode]').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            document.querySelectorAll('[data-source-mode]').forEach(b => b.classList.remove('active'));
+                            btn.classList.add('active');
+                            const map = btn.dataset.sourceMode === 'format' ? sourcesByFormat : sourcesByMethod;
+                            window.DSCharts.initSourcesChart('ds-sources-chart', map, noSourcesLabel);
+                        });
+                    });
+                }
+
+                // SignalR live dashboard refresh
+                if (window.signalR) {
+                    const pill = document.getElementById('ds-live-pill');
+                    const conn = new signalR.HubConnectionBuilder()
+                        .withUrl('/hubs/research')
+                        .withAutomaticReconnect()
+                        .build();
+
+                    let refreshTimer = null;
+                    conn.on('dashboardChanged', () => {
+                        clearTimeout(refreshTimer);
+                        refreshTimer = setTimeout(() => window.location.reload(), 1200);
+                    });
+
+                    conn.start()
+                        .then(() => conn.invoke('JoinDashboard'))
+                        .then(() => {
+                            if (pill) {
+                                pill.className = 'ds-badge ds-badge-emerald';
+                                const dot = pill.querySelector('.ds-dot');
+                                if (dot) dot.classList.add('ds-dot-pulse');
+                            }
+                        })
+                        .catch(() => { /* silently stay static if hub unreachable */ });
+                }
+            })();
+        </script>
+    }
+}

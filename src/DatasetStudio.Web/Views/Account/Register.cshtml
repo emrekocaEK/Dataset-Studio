@@ -1,0 +1,74 @@
+@model RegisterViewModel
+@{
+    Layout = "_AuthLayout";
+    ViewData["Title"] = L["account.register.title"].Value;
+}
+
+<div class="mb-4">
+    @if (Model.IsFirstUser)
+    {
+        <div class="mb-2">
+            <span class="ds-badge ds-badge-purple">
+                <i class="bi bi-shield-lock-fill"></i>
+                <span>@L["account.register.adminBadge"]</span>
+            </span>
+        </div>
+    }
+    <h2 class="fw-bold mb-1" style="letter-spacing:-0.03em;">@L["account.register.title"]</h2>
+    <p class="text-muted small mb-0">
+        @(Model.IsFirstUser ? L["account.register.adminNote"].Value : L["account.register.subtitle"].Value)
+    </p>
+</div>
+
+@if (!ViewData.ModelState.IsValid)
+{
+    <div class="alert alert-danger rounded-3 py-2 px-3 small mb-3" role="alert">
+        <div asp-validation-summary="ModelOnly" class="mb-0"></div>
+    </div>
+}
+
+<form asp-action="Register" method="post" data-loading>
+    @Html.AntiForgeryToken()
+
+    <div class="mb-3">
+        <label asp-for="DisplayName" class="form-label">@L["account.register.displayName"]</label>
+        <input asp-for="DisplayName" class="form-control" autocomplete="name" autofocus />
+        <span asp-validation-for="DisplayName" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Email" class="form-label">@L["account.register.email"]</label>
+        <input asp-for="Email" class="form-control" autocomplete="email" />
+        <span asp-validation-for="Email" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-3">
+        <label asp-for="Password" class="form-label">@L["account.register.password"]</label>
+        <input asp-for="Password" class="form-control" autocomplete="new-password" />
+        <div class="form-text small text-muted">@L["account.register.passwordHint"]</div>
+        <span asp-validation-for="Password" class="text-danger small"></span>
+    </div>
+
+    <div class="mb-4">
+        <label asp-for="ConfirmPassword" class="form-label">@L["account.register.confirmPassword"]</label>
+        <input asp-for="ConfirmPassword" class="form-control" autocomplete="new-password" />
+        <span asp-validation-for="ConfirmPassword" class="text-danger small"></span>
+    </div>
+
+    <button type="submit" class="ds-btn-gradient w-100 py-2">
+        <i class="bi bi-person-plus"></i>
+        <span>@L["account.register.submit"]</span>
+    </button>
+</form>
+
+@if (!Model.IsFirstUser)
+{
+    <div class="text-center mt-4 small text-muted">
+        @L["account.register.haveAccount"]
+        <a asp-action="Login" class="fw-semibold ms-1">@L["account.register.loginLink"]</a>
+    </div>
+}
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

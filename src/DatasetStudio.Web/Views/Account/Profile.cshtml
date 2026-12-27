@@ -1,0 +1,109 @@
+@model ProfileViewModel
+@{
+    ViewData["Title"] = L["account.profile.title"].Value;
+    var nameForInitials = string.IsNullOrWhiteSpace(Model.DisplayName) ? Model.UserName : Model.DisplayName;
+    var parts = nameForInitials.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    var initials = parts.Length >= 2 ? $"{parts[0][0]}{parts[^1][0]}" : (nameForInitials.Length >= 2 ? nameForInitials[..2] : "DS");
+}
+
+<partial name="_PageHeader" model='(L["account.profile.title"].Value, L["account.profile.subtitle"].Value, (string?)null, (string?)null, (string?)null)' />
+
+@if (!ViewData.ModelState.IsValid)
+{
+    <div class="alert alert-danger rounded-4 mb-4 small" role="alert">
+        <div asp-validation-summary="ModelOnly" class="mb-0"></div>
+    </div>
+}
+
+<div class="row g-4">
+    <!-- Profile Details -->
+    <div class="col-12 col-lg-7">
+        <div class="ds-card h-100">
+            <div class="d-flex align-items-center gap-3 pb-4 mb-4 border-bottom" style="border-color:var(--ds-border)!important;">
+                <div class="ds-avatar ds-avatar-lg">@initials</div>
+                <div>
+                    <h4 class="fw-bold mb-1" style="letter-spacing:-0.02em;">@Model.DisplayName</h4>
+                    <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
+                        <span>@Model.Email</span>
+                        @foreach (var role in Model.Roles)
+                        {
+                            <span class="ds-badge @(role == "Admin" ? "ds-badge-purple" : "ds-badge-blue")">@role</span>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <h5 class="fw-bold mb-3">@L["account.profile.infoCard"]</h5>
+            <form asp-action="Profile" method="post" data-loading>
+                @Html.AntiForgeryToken()
+
+                <div class="row g-3">
+                    <div class="col-12 col-md-6">
+                        <label asp-for="DisplayName" class="form-label">@L["account.profile.displayName"]</label>
+                        <input asp-for="DisplayName" class="form-control" />
+                        <span asp-validation-for="DisplayName" class="text-danger small"></span>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label asp-for="PreferredCulture" class="form-label">@L["account.profile.preferredCulture"]</label>
+                        <select asp-for="PreferredCulture" class="form-select">
+                            <option value="tr">Türkçe (TR)</option>
+                            <option value="en">English (EN)</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">@L["account.profile.email"]</label>
+                        <input type="text" class="form-control" value="@Model.Email" readonly disabled />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">@L["account.profile.createdAt"]</label>
+                        <input type="text" class="form-control" value="@Model.CreatedAt.ToLocalTime().ToString("D")" readonly disabled />
+                    </div>
+                </div>
+
+                <div class="mt-4 d-flex justify-content-end">
+                    <button type="submit" class="ds-btn-gradient">
+                        <i class="bi bi-check2"></i>
+                        <span>@L["account.profile.saveProfile"]</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Change Password -->
+    <div class="col-12 col-lg-5">
+        <div class="ds-card h-100">
+            <h5 class="fw-bold mb-3">@L["account.profile.passwordCard"]</h5>
+            <form asp-action="ChangePassword" method="post" data-loading>
+                @Html.AntiForgeryToken()
+
+                <div class="mb-3">
+                    <label asp-for="ChangePassword.CurrentPassword" class="form-label">@L["account.profile.currentPassword"]</label>
+                    <input asp-for="ChangePassword.CurrentPassword" class="form-control" autocomplete="current-password" />
+                    <span asp-validation-for="ChangePassword.CurrentPassword" class="text-danger small"></span>
+                </div>
+
+                <div class="mb-3">
+                    <label asp-for="ChangePassword.NewPassword" class="form-label">@L["account.profile.newPassword"]</label>
+                    <input asp-for="ChangePassword.NewPassword" class="form-control" autocomplete="new-password" />
+                    <span asp-validation-for="ChangePassword.NewPassword" class="text-danger small"></span>
+                </div>
+
+                <div class="mb-4">
+                    <label asp-for="ChangePassword.ConfirmNewPassword" class="form-label">@L["account.profile.confirmNewPassword"]</label>
+                    <input asp-for="ChangePassword.ConfirmNewPassword" class="form-control" autocomplete="new-password" />
+                    <span asp-validation-for="ChangePassword.ConfirmNewPassword" class="text-danger small"></span>
+                </div>
+
+                <button type="submit" class="ds-btn-soft w-100">
+                    <i class="bi bi-key"></i>
+                    <span>@L["account.profile.changePassword"]</span>
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}
