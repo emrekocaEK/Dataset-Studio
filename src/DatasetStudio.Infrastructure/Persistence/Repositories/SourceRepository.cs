@@ -19,6 +19,9 @@ public sealed class SourceRepository : ISourceRepository
         var status = source.Status.ToString();
         var method = source.DiscoveryMethod.ToString();
         var docKind = source.DocumentKind.ToString();
+        var stage = source.ProcessingStage.ToString();
+        var collectionMode = source.CollectionMode.ToString();
+        var downloadMode = source.DownloadMode.ToString();
         var now = source.CreatedAt == default ? DateTimeOffset.UtcNow : source.CreatedAt.ToUniversalTime();
 
         var affected = await _db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -26,13 +29,19 @@ public sealed class SourceRepository : ISourceRepository
                 "Id", "CreatedAt", "ProjectId", "JobId", "Url", "NormalizedUrl", "Domain",
                 "DiscoveryMethod", "Depth", "Status", "Attempts", "NextAttemptAt",
                 "LockedBy", "LockedUntil", "ContentType", "DocumentKind", "Title",
-                "LastError", "RecordCount"
+                "LastError", "RecordCount",
+                "ProcessingStage", "CollectionMode", "DownloadMode", "DatasetCandidateId",
+                "SplitHint", "ExpectedSizeBytes", "ExpectedRowCount", "VerifiedRowCount",
+                "MalformedRowCount", "License", "OriginalFileName"
             )
             VALUES (
                 {source.Id}, {now}, {source.ProjectId}, {source.JobId}, {source.Url}, {source.NormalizedUrl}, {source.Domain},
                 {method}, {source.Depth}, {status}, {source.Attempts}, {source.NextAttemptAt},
                 {source.LockedBy}, {source.LockedUntil}, {source.ContentType}, {docKind}, {source.Title},
-                {source.LastError}, {source.RecordCount}
+                {source.LastError}, {source.RecordCount},
+                {stage}, {collectionMode}, {downloadMode}, {source.DatasetCandidateId},
+                {source.SplitHint}, {source.ExpectedSizeBytes}, {source.ExpectedRowCount}, {source.VerifiedRowCount},
+                {source.MalformedRowCount}, {source.License}, {source.OriginalFileName}
             )
             ON CONFLICT ("JobId", "NormalizedUrl") DO NOTHING
             """, ct);
@@ -202,5 +211,49 @@ public sealed class SourceRepository : ISourceRepository
             .ToListAsync(ct);
 
         return rows.ToDictionary(x => x.Kind, x => x.Count);
+    }
+
+    public async Task<SourceFetch?> FindVerifiedCachedFetchAsync(
+        Guid? projectId,
+        string? normalizedUrl,
+        string? expectedChecksum,
+        CancellationToken ct = default)
+    {
+        if (!string.IsNullOrWhiteSpace(expectedChecksum))
+        {
+            var clean = expectedChecksum.Trim();
+            if (clean.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                clean = clean[7..];
+
+            var byHash = _db.SourceFetches.AsNoTracking()
+                .Where(f => !f.IsPartial && f.StoragePath != null && f.Sha256 == clean && f.ByteSize > 0);
+            if (projectId.HasValue)
+            {
+                var projMatch = await byHash
+                    .Where(f => f.Source != null && f.Source.ProjectId == projectId.Value)
+                    .OrderByDescending(f => f.FetchedAt)
+                    .FirstOrDefaultAsync(ct);
+                if (projMatch is not null)
+                    return projMatch;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(normalizedUrl))
+        {
+            var byUrl = _db.SourceFetches.AsNoTracking()
+                .Where(f => !f.IsPartial && f.StoragePath != null && f.ByteSize > 0 && f.Sha256 != null &&
+                            f.Source != null && f.Source.NormalizedUrl == normalizedUrl);
+            if (projectId.HasValue)
+            {
+                var projMatch = await byUrl
+                    .Where(f => f.Source!.ProjectId == projectId.Value)
+                    .OrderByDescending(f => f.FetchedAt)
+                    .FirstOrDefaultAsync(ct);
+                if (projMatch is not null)
+                    return projMatch;
+            }
+        }
+
+        return null;
     }
 }

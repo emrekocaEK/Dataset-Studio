@@ -50,5 +50,6 @@
   "common.status.pending": "Bekliyor",
   "common.status.fetching": "Alınıyor",
   "common.status.done": "Bitti",
-  "common.status.skipped": "Atlandı"
+  "common.status.skipped": "Atlandı",
+  "common.status.noData": "Veri Bulunamadı"
 }

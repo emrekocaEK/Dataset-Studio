@@ -97,6 +97,9 @@ public static partial class ValueCoercer
     [GeneratedRegex(@"(?:\s*(₺|\$|€|£|TL|TRY|USD|EUR|GBP))+$", RegexOptions.IgnoreCase)]
     private static partial Regex TrailingCurrencyRegex();
 
+    [GeneratedRegex(@"(?:\s*(?:%|kg|mg|cm|mm|km|ml|yrs|years|year|yıl|yil|adet|g|m|l))$", RegexOptions.IgnoreCase)]
+    private static partial Regex TrailingUnitRegex();
+
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")]
     private static partial Regex EmailRegex();
 
@@ -222,6 +225,12 @@ public static partial class ValueCoercer
         {
             DetectCurrencyHint(trailMatch.Value, ref hasTrCurrency, ref hasEnCurrency);
             cleaned = cleaned[..trailMatch.Index].Trim();
+        }
+
+        var unitMatch = TrailingUnitRegex().Match(cleaned);
+        if (unitMatch.Success)
+        {
+            cleaned = cleaned[..unitMatch.Index].Trim();
         }
 
         if (cleaned.Length == 0)
@@ -355,6 +364,20 @@ public static partial class ValueCoercer
             return invDt.TimeOfDay == TimeSpan.Zero
                 ? (true, invDt.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
                 : (true, invDt.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
+        }
+
+        // Month-name formats (EN/TR, e.g. "Jan 15, 2025", "15 Ocak 2025", RFC1123)
+        if (DateTime.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var enParsed))
+        {
+            return enParsed.TimeOfDay == TimeSpan.Zero
+                ? (true, enParsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                : (true, enParsed.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
+        }
+        if (DateTime.TryParse(trimmed, TrCulture, DateTimeStyles.AllowWhiteSpaces, out var trParsed))
+        {
+            return trParsed.TimeOfDay == TimeSpan.Zero
+                ? (true, trParsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                : (true, trParsed.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture));
         }
 
         return (false, trimmed);

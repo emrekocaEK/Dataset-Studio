@@ -7,9 +7,10 @@
   const JOB_STATUS_NAMES = ['Queued', 'Running', 'Paused', 'Stopped', 'Completed', 'Failed'];
   const REQUESTED_ACTION_NAMES = ['None', 'Pause', 'Stop'];
   const EVENT_LEVEL_NAMES = ['Info', 'Success', 'Warning', 'Error'];
-  const DISCOVERY_METHOD_NAMES = ['UserInput', 'Crawl', 'Tavily', 'Firecrawl', 'GeminiSearch', 'HuggingFace', 'GitHub', 'Upload'];
-  const SOURCE_STATUS_NAMES = ['Pending', 'Fetching', 'Done', 'Failed', 'Skipped'];
-  const DOCUMENT_KIND_NAMES = ['Unknown', 'Html', 'Csv', 'Json', 'Jsonl', 'Xlsx', 'Pdf', 'Parquet', 'Text'];
+  const DISCOVERY_METHOD_NAMES = ['UserInput', 'Crawl', 'Tavily', 'Firecrawl', 'GeminiSearch', 'HuggingFace', 'GitHub', 'Upload', 'Kaggle', 'Uci', 'Zenodo'];
+  const SOURCE_STATUS_NAMES = ['Pending', 'Fetching', 'Done', 'Failed', 'Skipped', 'NoData'];
+  const DOCUMENT_KIND_NAMES = ['Unknown', 'Html', 'Csv', 'Json', 'Jsonl', 'Xlsx', 'Pdf', 'Parquet', 'Text', 'Zip'];
+  const PROCESSING_STAGE_NAMES = ['Discovered', 'DownloadStarted', 'DownloadCompleted', 'Parsing', 'Parsed', 'NoDataFound', 'Validating', 'Completed', 'Failed'];
 
   const POLL_INTERVAL_MS = 5000;
   const MAX_CHART_POINTS = 60;
@@ -72,7 +73,8 @@
       Pending: { cls: 'ds-badge-slate', pulse: false, text: labels.pending || 'Pending' },
       Fetching: { cls: 'ds-badge-blue', pulse: true, text: labels.fetching || 'Fetching' },
       Done: { cls: 'ds-badge-emerald', pulse: false, text: labels.done || 'Done' },
-      Skipped: { cls: 'ds-badge-amber', pulse: false, text: labels.skipped || 'Skipped' }
+      Skipped: { cls: 'ds-badge-amber', pulse: false, text: labels.skipped || 'Skipped' },
+      NoData: { cls: 'ds-badge-amber', pulse: false, text: labels.noData || 'Veri Bulunamadı' }
     };
     return map[statusName] || { cls: 'ds-badge-slate', pulse: false, text: statusName || 'Unknown' };
   }

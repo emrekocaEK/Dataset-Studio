@@ -50,5 +50,6 @@
   "common.status.pending": "Pending",
   "common.status.fetching": "Fetching",
   "common.status.done": "Done",
-  "common.status.skipped": "Skipped"
+  "common.status.skipped": "Skipped",
+  "common.status.noData": "No Data"
 }

@@ -1,4 +1,5 @@
 using DatasetStudio.Application.Abstractions;
+using DatasetStudio.Application.Processing;
 using DatasetStudio.Domain.Enums;
 using DatasetStudio.Domain.ValueObjects;
 
@@ -40,6 +41,7 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
         ("müşteri", ["customer churn"]),
         ("musteri", ["customer churn"]),
         ("kredi", ["credit risk"]),
+        ("gelir", ["adult census income"]),
         ("finans", ["financial"]),
         ("film", ["movies"]),
         ("hava durumu", ["weather"]),
@@ -48,26 +50,77 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
     ];
 
     private readonly IEnumerable<ISearchProvider> _providers;
+    private readonly IEnumerable<IDatasetCatalogProvider> _catalogProviders;
     private readonly ICredentialStore _credentialStore;
     private readonly IUrlNormalizer _urlNormalizer;
     private readonly IAiExtractionProvider _aiProvider;
-    private readonly HuggingFaceDatasetProvider _huggingFace;
-    private readonly GitHubDatasetSearchProvider _gitHub;
 
     public SourceDiscoveryService(
         IEnumerable<ISearchProvider> providers,
+        IEnumerable<IDatasetCatalogProvider> catalogProviders,
         ICredentialStore credentialStore,
         IUrlNormalizer urlNormalizer,
-        IAiExtractionProvider aiProvider,
-        HuggingFaceDatasetProvider huggingFace,
-        GitHubDatasetSearchProvider gitHub)
+        IAiExtractionProvider aiProvider)
     {
         _providers = providers;
+        _catalogProviders = catalogProviders;
         _credentialStore = credentialStore;
         _urlNormalizer = urlNormalizer;
         _aiProvider = aiProvider;
-        _huggingFace = huggingFace;
-        _gitHub = gitHub;
+    }
+
+    public async Task<IReadOnlyList<DatasetCandidateInfo>> DiscoverCatalogAsync(
+        string topic,
+        IReadOnlyList<ColumnDefinition>? requestedColumns,
+        int maxResults,
+        SearchContext context,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(topic))
+            return [];
+
+        var targetCount = Math.Clamp(maxResults, 1, 50);
+        var expandedQueries = await BuildExpandedQueriesAsync(topic, context.UserId, ct);
+        var perPlatform = Math.Clamp((int)Math.Ceiling(targetCount / 2.0), 4, 10);
+
+        // Query all official open dataset platforms in parallel (HF, Kaggle, GitHub, UCI, Zenodo)
+        var tasks = _catalogProviders.Select(async provider =>
+        {
+            try
+            {
+                return await provider.SearchCatalogAsync(expandedQueries, perPlatform, context.UserId, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                return [];
+            }
+        });
+
+        var allBatches = await Task.WhenAll(tasks);
+        var raw = allBatches.SelectMany(b => b).ToList();
+
+        // Deep relevance scoring + cross-URL canonical deduplication
+        var evaluated = raw
+            .Select(c => DatasetRelevanceEvaluator.Evaluate(c, topic, expandedQueries, requestedColumns))
+            .ToList();
+
+        var deduped = DatasetCanonicalizer.Deduplicate(evaluated);
+
+        return deduped
+            .OrderBy(c => c.Relevance switch
+            {
+                DatasetRelevance.HighMatch => 0,
+                DatasetRelevance.PartialMatch => 1,
+                _ => 2
+            })
+            .ThenByDescending(c => c.RelevanceScore)
+            .ThenByDescending(c => c.EstimatedRowCount ?? 0)
+            .Take(targetCount)
+            .ToList();
     }
 
     public async Task<DiscoveryResult> DiscoverAsync(
@@ -84,25 +137,46 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
 
         if (string.IsNullOrWhiteSpace(topic))
         {
-            return new DiscoveryResult(false, [], [], ["Search topic is empty."]);
+            return new DiscoveryResult(false, [], [], ["Search topic is empty."], []);
         }
 
         var targetCount = Math.Max(1, maxResults);
-        var expandedQueries = await BuildExpandedQueriesAsync(topic, context.UserId, ct);
+        var candidates = await DiscoverCatalogAsync(topic, columns, targetCount, context, ct);
 
-        // 1. Built-in open tabular dataset sources (Hugging Face + GitHub) — no paid search key required!
-        var hfHits = await _huggingFace.SearchDatasetsAsync(expandedQueries, Math.Min(targetCount, 8), ct);
-        AddUniqueHits(hfHits, hits, seenUrls, targetCount);
-
-        if (hits.Count < targetCount)
+        // Convert HighMatch & PartialMatch candidates into SearchHits (using FULL file URLs, never /rows preview!)
+        foreach (var cand in candidates.Where(c => c.Relevance != DatasetRelevance.Irrelevant && c.Files.Count > 0))
         {
-            var ghHits = await _gitHub.SearchDatasetsAsync(expandedQueries, Math.Min(targetCount - hits.Count, 8), ct);
-            AddUniqueHits(ghHits, hits, seenUrls, targetCount);
+            if (hits.Count >= targetCount)
+                break;
+
+            var preferredFiles = cand.Platform == DiscoveryMethod.HuggingFace
+                ? cand.Files.Take(4)
+                : cand.Files.Take(2);
+
+            foreach (var f in preferredFiles)
+            {
+                if (hits.Count >= targetCount)
+                    break;
+                if (!_urlNormalizer.TryNormalize(f.DownloadUrl, out var normalizedUrl, out _))
+                    continue;
+                if (!seenUrls.Add(normalizedUrl))
+                    continue;
+
+                var snippet = $"{cand.Platform} • {f.Format.ToString().ToUpperInvariant()} • {CatalogHeaderProbe.FormatBytesCompact(f.SizeBytes) ?? "?"} • {cand.RelevanceReason}";
+                hits.Add(new SearchHit(
+                    normalizedUrl,
+                    cand.Files.Count > 1 ? $"{cand.Title} ({Path.GetFileName(f.Path)})" : cand.Title,
+                    snippet,
+                    cand.RelevanceScore,
+                    ProviderKind.Gemini,
+                    cand.Platform));
+            }
         }
 
-        // 2. Configured external web search providers (Tavily -> Firecrawl -> Gemini Grounded Search)
+        // Configured external web search providers (Tavily -> Firecrawl -> Gemini Grounded Search)
         if (hits.Count < targetCount)
         {
+            var expandedQueries = await BuildExpandedQueriesAsync(topic, context.UserId, ct);
             var query = BuildQuery(expandedQueries.FirstOrDefault() ?? topic, columns);
             var providerMap = _providers.ToDictionary(p => p.Kind, p => p);
 
@@ -140,12 +214,12 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
             }
         }
 
-        if (hits.Count == 0 && warnings.Count == 0)
+        if (hits.Count == 0 && candidates.Count == 0 && warnings.Count == 0)
         {
-            warnings.Add("Bu konu için açık veri seti bulunamadı. Daha genel/İngilizce bir konu yazın, doğrudan CSV/Parquet URL ekleyin veya Ayarlar'dan Tavily/Firecrawl/Gemini anahtarı girin.");
+            warnings.Add("Bu konu için açık veri seti bulunamadı. Daha genel/İngilizce bir konu yazın, doğrudan CSV/Parquet URL ekleyin veya Ayarlar'dan API anahtarı girin.");
         }
 
-        return new DiscoveryResult(hits.Count > 0, hits, providersUsed, warnings);
+        return new DiscoveryResult(hits.Count > 0 || candidates.Count > 0, hits, providersUsed, warnings, candidates);
     }
 
     private void AddUniqueHits(IEnumerable<SearchHit> incoming, List<SearchHit> target, HashSet<string> seenUrls, int targetCount)
@@ -179,12 +253,15 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
                 queries.Add(cleaned);
         }
 
-        // 1. Gemini AI query expansion (uses standard generateContent, works on free tier!)
-        var aiQueries = await _aiProvider.ExpandDatasetQueriesAsync(topic, userId, ct);
-        foreach (var q in aiQueries)
-            Add(q);
+        try
+        {
+            var aiQueries = await _aiProvider.ExpandDatasetQueriesAsync(topic, userId, ct);
+            foreach (var q in aiQueries)
+                Add(q);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { /* graceful fallback */ }
 
-        // 2. Built-in Turkish -> English dataset dictionary fallback
         var lowerTopic = topic.ToLower(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"));
         foreach (var (stem, englishTerms) in TrToEnDatasetTerms)
         {
@@ -195,9 +272,7 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
             }
         }
 
-        // 3. Always include the original topic
         Add(topic);
-
         return queries;
     }
 

@@ -15,7 +15,9 @@ public enum ColumnDataType
 public enum JobKind
 {
     Research,
-    Import
+    Import,
+    DatasetDownload,
+    WebCollection
 }
 
 public enum ResearchJobStatus
@@ -52,7 +54,10 @@ public enum DiscoveryMethod
     GeminiSearch,
     HuggingFace,
     GitHub,
-    Upload
+    Upload,
+    Kaggle,
+    Uci,
+    Zenodo
 }
 
 public enum SourceStatus
@@ -61,7 +66,8 @@ public enum SourceStatus
     Fetching,
     Done,
     Failed,
-    Skipped
+    Skipped,
+    NoData
 }
 
 public enum DocumentKind
@@ -74,7 +80,8 @@ public enum DocumentKind
     Xlsx,
     Pdf,
     Parquet,
-    Text
+    Text,
+    Zip
 }
 
 public enum FetchMethod
@@ -96,7 +103,8 @@ public enum ExtractorKind
     PdfText,
     Parquet,
     Ai,
-    Manual
+    Manual,
+    ZipArchive
 }
 
 public enum DataSplit
@@ -135,5 +143,60 @@ public enum ProviderKind
 {
     Gemini,
     Tavily,
-    Firecrawl
+    Firecrawl,
+    Kaggle
+}
+
+public enum CollectionMode
+{
+    ReadyDatasets,
+    WebCollection,
+    UserFiles
+}
+
+public enum DatasetDownloadMode
+{
+    PreviewOnly,
+    FullDataset,
+    SelectedFiles
+}
+
+public enum DatasetRelevance
+{
+    HighMatch,
+    PartialMatch,
+    Irrelevant
+}
+
+public enum DatasetModality
+{
+    Tabular,
+    Text,
+    Image,
+    Multimodal,
+    Unknown
+}
+
+public enum CandidateReviewStatus
+{
+    Discovered,
+    Previewed,
+    Approved,
+    Downloading,
+    Completed,
+    Rejected,
+    Failed
+}
+
+public enum SourceProcessingStage
+{
+    Discovered,
+    DownloadStarted,
+    DownloadCompleted,
+    Parsing,
+    Parsed,
+    NoDataFound,
+    Validating,
+    Completed,
+    Failed
 }

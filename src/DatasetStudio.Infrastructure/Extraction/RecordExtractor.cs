@@ -263,7 +263,14 @@ public sealed class RecordExtractor : IRecordExtractor
             }
         }
 
-        // 5. Non-AI fallback ONLY when user explicitly defined a manual schema with a content/text/body/description column
+        // 5. Structured "key: value | key: value" line extraction for PDF/Text documents
+        if (results.Count == 0 && document.Kind is DocumentKind.Pdf or DocumentKind.Text &&
+            !string.IsNullOrWhiteSpace(document.Text))
+        {
+            ExtractDelimitedKeyValueLines(document.Text, effectiveColumns, newlyDiscovered, usedNames, autoExpand, context.SourceUrl, document.Kind == DocumentKind.Pdf ? ExtractorKind.PdfText : ExtractorKind.Manual, results);
+        }
+
+        // 6. Non-AI fallback ONLY when user explicitly defined a manual schema with a content/text/body/description column
         if (results.Count == 0 && columns.Count > 0 && !string.IsNullOrWhiteSpace(document.Text))
         {
             var textCol = columns.FirstOrDefault(c =>
@@ -444,6 +451,84 @@ public sealed class RecordExtractor : IRecordExtractor
         JsonParser.FlattenElement(element, string.Empty, flat);
         if (flat.Count > 0)
             output.Add(flat);
+    }
+
+    private static void ExtractDelimitedKeyValueLines(
+        string text,
+        List<ColumnDefinition> effectiveColumns,
+        List<ColumnDefinition> newlyDiscovered,
+        HashSet<string> usedNames,
+        bool autoExpand,
+        string sourceUrl,
+        ExtractorKind extractorKind,
+        List<ExtractedRecord> results)
+    {
+        var parsedRows = new List<Dictionary<string, string?>>();
+        var allKeys = new List<string>();
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (!rawLine.Contains('|', StringComparison.Ordinal) || !rawLine.Contains(':', StringComparison.Ordinal))
+                continue;
+
+            var pairs = rawLine.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in pairs)
+            {
+                var idx = pair.IndexOf(':');
+                if (idx <= 0 || idx >= pair.Length - 1) continue;
+                var k = pair[..idx].Trim();
+                var v = pair[(idx + 1)..].Trim();
+                if (k.Length == 0 || k.Length > 64 || v.Length == 0) continue;
+                row[k] = v;
+                if (seenKeys.Add(k)) allKeys.Add(k);
+            }
+
+            if (row.Count >= 2)
+                parsedRows.Add(row);
+        }
+
+        if (parsedRows.Count == 0)
+            return;
+
+        var map = effectiveColumns.Count > 0
+            ? SchemaMapper.Map(allKeys, effectiveColumns)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        if (autoExpand)
+        {
+            foreach (var k in allKeys)
+            {
+                if (effectiveColumns.Count >= MaxAutoColumns || map.ContainsKey(k)) continue;
+                var colName = ColumnNameSanitizer.ToIdentifier(k, usedNames);
+                var colDef = new ColumnDefinition
+                {
+                    Name = colName,
+                    DisplayName = ColumnNameSanitizer.ToDisplayName(k, colName),
+                    DataType = ColumnTypeInferrer.InferType(parsedRows.Select(r => r.TryGetValue(k, out var v) ? v : null))
+                };
+                effectiveColumns.Add(colDef);
+                newlyDiscovered.Add(colDef);
+                map[k] = colDef.Name;
+            }
+        }
+
+        if (map.Count == 0)
+            return;
+
+        foreach (var row in parsedRows)
+        {
+            var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var col in effectiveColumns)
+                values[col.Name] = null;
+            foreach (var kv in map)
+            {
+                if (row.TryGetValue(kv.Key, out var val) && !string.IsNullOrWhiteSpace(val))
+                    values[kv.Value] = val;
+            }
+            AddIfNonEmpty(results, values, effectiveColumns, sourceUrl, extractorKind);
+        }
     }
 
     private static void AddIfNonEmpty(

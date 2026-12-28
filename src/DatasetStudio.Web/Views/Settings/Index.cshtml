@@ -14,18 +14,20 @@
     {
         (Kind: ProviderKind.Gemini, Name: L["settings.integrations.gemini.name"].Value, Desc: L["settings.integrations.gemini.desc"].Value, Icon: "bi-stars", Grad: "linear-gradient(135deg,#3b82f6 0%,#8b5cf6 100%)"),
         (Kind: ProviderKind.Tavily, Name: L["settings.integrations.tavily.name"].Value, Desc: L["settings.integrations.tavily.desc"].Value, Icon: "bi-search", Grad: "linear-gradient(135deg,#06b6d4 0%,#2563eb 100%)"),
-        (Kind: ProviderKind.Firecrawl, Name: L["settings.integrations.firecrawl.name"].Value, Desc: L["settings.integrations.firecrawl.desc"].Value, Icon: "bi-fire", Grad: "linear-gradient(135deg,#f59e0b 0%,#ef4444 100%)")
+        (Kind: ProviderKind.Firecrawl, Name: L["settings.integrations.firecrawl.name"].Value, Desc: L["settings.integrations.firecrawl.desc"].Value, Icon: "bi-fire", Grad: "linear-gradient(135deg,#f59e0b 0%,#ef4444 100%)"),
+        (Kind: ProviderKind.Kaggle, Name: L["settings.integrations.kaggle.name"].Value, Desc: L["settings.integrations.kaggle.desc"].Value, Icon: "bi-trophy", Grad: "linear-gradient(135deg,#0ea5e9 0%,#14b8a6 100%)")
     };
 
     var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     var usageChartJson = JsonSerializer.Serialize(new
     {
-        labels = new[] { "Gemini AI", "Tavily", "Firecrawl" },
+        labels = new[] { "Gemini AI", "Tavily", "Firecrawl", "Kaggle" },
         values = new[]
         {
             Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Gemini)?.CallCount ?? 0,
             Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Tavily)?.CallCount ?? 0,
-            Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Firecrawl)?.CallCount ?? 0
+            Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Firecrawl)?.CallCount ?? 0,
+            Model.ApiUsage30d.FirstOrDefault(x => x.Provider == ProviderKind.Kaggle)?.CallCount ?? 0
         },
         callsLabel = L["history.api.calls"].Value
     }, jsonOptions);
@@ -130,7 +132,7 @@
             var keyMask = st?.MaskedKey;
             var updated = st?.UpdatedAt;
 
-            <div class="col-12 col-lg-4">
+            <div class="col-12 col-md-6 col-xl-3">
                 <div class="ds-integration-card" data-provider-card="@card.Kind" data-provider-name="@card.Name">
                     <div class="d-flex align-items-start justify-content-between gap-2 mb-3">
                         <div class="d-flex align-items-center gap-3">

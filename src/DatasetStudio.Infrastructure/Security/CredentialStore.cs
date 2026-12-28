@@ -139,6 +139,18 @@ public sealed class CredentialStore : ICredentialStore
 
     private static string? GetEnvKey(ProviderKind provider)
     {
+        if (provider == ProviderKind.Kaggle)
+        {
+            var token = Environment.GetEnvironmentVariable("KAGGLE_API_TOKEN");
+            if (!string.IsNullOrWhiteSpace(token))
+                return token.Trim();
+            var u = Environment.GetEnvironmentVariable("KAGGLE_USERNAME");
+            var k = Environment.GetEnvironmentVariable("KAGGLE_KEY");
+            if (!string.IsNullOrWhiteSpace(u) && !string.IsNullOrWhiteSpace(k))
+                return $"{u.Trim()}:{k.Trim()}";
+            return null;
+        }
+
         var varName = provider switch
         {
             ProviderKind.Gemini => "GEMINI_API_KEY",

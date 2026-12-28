@@ -36,8 +36,19 @@ public static partial class DependencyInjection
             MaxAutomaticRedirections = 5
         });
 
+        services.AddHttpClient(StreamingFileDownloader.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(10);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.None,
+            AllowAutoRedirect = false
+        });
+
         services.AddSingleton<IUrlNormalizer, UrlNormalizer>();
         services.AddSingleton<IWebFetcher, HttpWebFetcher>();
+        services.AddSingleton<StreamingFileDownloader>();
         services.AddSingleton<IRobotsPolicy, RobotsPolicy>();
         services.AddSingleton<IDocumentTypeDetector, DocumentTypeDetector>();
 
@@ -48,6 +59,7 @@ public static partial class DependencyInjection
         services.AddSingleton<IDocumentParser, XlsxParser>();
         services.AddSingleton<IDocumentParser, PdfParser>();
         services.AddSingleton<IDocumentParser, ParquetParser>();
+        services.AddSingleton<ZipDatasetUnpacker>();
 
         services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.AddScoped<ICredentialStore, CredentialStore>();

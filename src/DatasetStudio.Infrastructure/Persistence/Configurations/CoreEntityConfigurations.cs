@@ -87,14 +87,23 @@ public sealed class SourceConfiguration : IEntityTypeConfiguration<Source>
         b.Property(x => x.Title).HasMaxLength(500);
         b.Property(x => x.LastError).HasMaxLength(2000);
         b.Property(x => x.LockedBy).HasMaxLength(128);
+        b.Property(x => x.ProcessingStage).HasConversion<string>().HasMaxLength(32).IsRequired().HasDefaultValue(DatasetStudio.Domain.Enums.SourceProcessingStage.Discovered);
+        b.Property(x => x.CollectionMode).HasConversion<string>().HasMaxLength(32).IsRequired().HasDefaultValue(DatasetStudio.Domain.Enums.CollectionMode.WebCollection);
+        b.Property(x => x.DownloadMode).HasConversion<string>().HasMaxLength(32).IsRequired().HasDefaultValue(DatasetStudio.Domain.Enums.DatasetDownloadMode.FullDataset);
+        b.Property(x => x.SplitHint).HasMaxLength(32);
+        b.Property(x => x.MalformedRowCount).HasDefaultValue(0);
+        b.Property(x => x.License).HasMaxLength(128);
+        b.Property(x => x.OriginalFileName).HasMaxLength(500);
 
         b.HasIndex(x => new { x.JobId, x.NormalizedUrl }).IsUnique();
         b.HasIndex(x => new { x.JobId, x.Status, x.NextAttemptAt });
         b.HasIndex(x => new { x.JobId, x.Domain });
         b.HasIndex(x => x.ProjectId);
+        b.HasIndex(x => x.DatasetCandidateId);
 
         b.HasOne(x => x.Project).WithMany(p => p.Sources).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne(x => x.Job).WithMany(j => j.Sources).HasForeignKey(x => x.JobId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne(x => x.DatasetCandidate).WithMany().HasForeignKey(x => x.DatasetCandidateId).OnDelete(DeleteBehavior.SetNull);
     }
 }
 
@@ -105,11 +114,50 @@ public sealed class SourceFetchConfiguration : IEntityTypeConfiguration<SourceFe
         b.ToTable("SourceFetches");
         b.HasKey(x => x.Id);
         b.Property(x => x.ContentType).HasMaxLength(255);
+        b.Property(x => x.BytesDownloaded).HasDefaultValue(0L);
         b.Property(x => x.Sha256).HasMaxLength(64);
+        b.Property(x => x.ETag).HasMaxLength(255);
+        b.Property(x => x.IsPartial).HasDefaultValue(false);
+        b.Property(x => x.ReusedCachedFile).HasDefaultValue(false);
         b.Property(x => x.StoragePath).HasMaxLength(500);
         b.Property(x => x.FetchMethod).HasConversion<string>().HasMaxLength(32).IsRequired();
         b.Property(x => x.Error).HasMaxLength(2000);
         b.HasIndex(x => new { x.SourceId, x.FetchedAt });
+        b.HasIndex(x => x.Sha256);
         b.HasOne(x => x.Source).WithMany(s => s.Fetches).HasForeignKey(x => x.SourceId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public sealed class DatasetCandidateConfiguration : IEntityTypeConfiguration<DatasetCandidate>
+{
+    public void Configure(EntityTypeBuilder<DatasetCandidate> b)
+    {
+        b.ToTable("DatasetCandidates");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.SearchTopic).HasMaxLength(500).IsRequired();
+        b.Property(x => x.RequestedColumnsJson).HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.CanonicalKey).HasMaxLength(512).IsRequired();
+        b.Property(x => x.Platform).HasConversion<string>().HasMaxLength(32).IsRequired();
+        b.Property(x => x.ExternalId).HasMaxLength(512).IsRequired();
+        b.Property(x => x.Title).HasMaxLength(500).IsRequired();
+        b.Property(x => x.DatasetPageUrl).HasMaxLength(2048).IsRequired();
+        b.Property(x => x.PrimaryDownloadUrl).HasMaxLength(2048);
+        b.Property(x => x.Description).HasMaxLength(8000);
+        b.Property(x => x.Relevance).HasConversion<string>().HasMaxLength(32).IsRequired();
+        b.Property(x => x.RelevanceReason).HasMaxLength(1000);
+        b.Property(x => x.Modality).HasConversion<string>().HasMaxLength(32).IsRequired();
+        b.Property(x => x.PrimaryFormat).HasConversion<string>().HasMaxLength(32).IsRequired();
+        b.Property(x => x.ColumnsJson).HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.FilesJson).HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.TagsJson).HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.SampleRowsJson).HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.License).HasMaxLength(128);
+        b.Property(x => x.ReviewStatus).HasConversion<string>().HasMaxLength(32).IsRequired();
+        b.Property(x => x.ProcessingStage).HasConversion<string>().HasMaxLength(32).IsRequired();
+        b.Property(x => x.LastError).HasMaxLength(2000);
+
+        b.HasIndex(x => new { x.OwnerId, x.CanonicalKey }).IsUnique();
+        b.HasIndex(x => x.ProjectId);
+        b.HasIndex(x => new { x.OwnerId, x.UpdatedAt });
     }
 }

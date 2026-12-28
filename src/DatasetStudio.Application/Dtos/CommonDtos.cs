@@ -1,3 +1,4 @@
+using DatasetStudio.Domain.Entities;
 using DatasetStudio.Domain.Enums;
 using DatasetStudio.Domain.ValueObjects;
 
@@ -126,7 +127,86 @@ public sealed record SourceItemDto(
     int RecordCount,
     Guid? LatestFetchId,
     int? LatestHttpStatus,
-    long? LatestByteSize);
+    long? LatestByteSize,
+    SourceProcessingStage ProcessingStage = SourceProcessingStage.Discovered,
+    CollectionMode CollectionMode = CollectionMode.WebCollection,
+    DatasetDownloadMode DownloadMode = DatasetDownloadMode.FullDataset,
+    string? SplitHint = null,
+    long? ExpectedRowCount = null,
+    int? VerifiedRowCount = null,
+    int MalformedRowCount = 0,
+    string? License = null,
+    string? OriginalFileName = null,
+    bool ReusedCachedFile = false,
+    string? Sha256 = null);
+
+// Smart Dataset Discovery & Review
+public sealed record DatasetCandidateDto(
+    Guid Id,
+    string CanonicalKey,
+    DiscoveryMethod Platform,
+    string ExternalId,
+    string Title,
+    string DatasetPageUrl,
+    string? PrimaryDownloadUrl,
+    string? Description,
+    DatasetRelevance Relevance,
+    double RelevanceScore,
+    string? RelevanceReason,
+    DatasetModality Modality,
+    DocumentKind PrimaryFormat,
+    long? TotalSizeBytes,
+    long? EstimatedRowCount,
+    int ColumnCount,
+    IReadOnlyList<ColumnDefinition> Columns,
+    IReadOnlyList<DatasetCandidateFile> Files,
+    IReadOnlyList<string> Tags,
+    IReadOnlyList<Dictionary<string, string?>> SampleRows,
+    string? License,
+    bool RequiresAuth,
+    CandidateReviewStatus ReviewStatus,
+    SourceProcessingStage ProcessingStage,
+    int ImportedRecordCount,
+    int? VerifiedRowCount,
+    Guid? ProjectId,
+    Guid? LastJobId,
+    string? LastError);
+
+public sealed record DatasetPreviewDto(
+    Guid CandidateId,
+    string Title,
+    bool IsPreviewOnly,
+    int PreviewRowCount,
+    long? TotalEstimatedRows,
+    IReadOnlyList<ColumnDefinition> Columns,
+    IReadOnlyList<Dictionary<string, string?>> Rows,
+    IReadOnlyList<DatasetCandidateFile> Files,
+    string? ReadmeExcerpt,
+    bool RequiresAuth = false,
+    ProviderKind? MissingProvider = null,
+    string? Message = null);
+
+public sealed record StartCandidateDownloadRequest(
+    Guid CandidateId,
+    Guid? ProjectId,
+    bool CreateNewProject,
+    string? NewProjectName,
+    DatasetDownloadMode DownloadMode = DatasetDownloadMode.FullDataset,
+    List<string>? SelectedFileUrls = null,
+    bool ConfirmLargeDownload = false,
+    List<ColumnDefinition>? TargetColumns = null);
+
+public sealed record StartCandidateDownloadResult(
+    bool Started,
+    bool RequiresLargeFileConfirmation,
+    bool RequiresProviderAuth,
+    ProviderKind? MissingProvider,
+    long TotalBytes,
+    int FileCount,
+    Guid? JobId,
+    Guid? ProjectId,
+    string? RedirectUrl,
+    string? Message);
 
 // Dataset Grid
 public sealed record DatasetListItemDto(

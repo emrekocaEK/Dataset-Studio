@@ -16,6 +16,7 @@ public class AppDbContext : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>
     public DbSet<JobEvent> JobEvents => Set<JobEvent>();
     public DbSet<Source> Sources => Set<Source>();
     public DbSet<SourceFetch> SourceFetches => Set<SourceFetch>();
+    public DbSet<DatasetCandidate> DatasetCandidates => Set<DatasetCandidate>();
     public DbSet<RawRecord> RawRecords => Set<RawRecord>();
     public DbSet<DatasetRecord> DatasetRecords => Set<DatasetRecord>();
     public DbSet<FilterRun> FilterRuns => Set<FilterRun>();

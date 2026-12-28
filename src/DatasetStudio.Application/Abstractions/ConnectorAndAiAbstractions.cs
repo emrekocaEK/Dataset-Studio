@@ -1,3 +1,4 @@
+using DatasetStudio.Domain.Entities;
 using DatasetStudio.Domain.Enums;
 using DatasetStudio.Domain.ValueObjects;
 
@@ -50,6 +51,11 @@ public interface IScrapeProvider
     Task<(bool Ok, string? Error)> TestKeyAsync(string apiKey, CancellationToken ct = default);
 }
 
+public interface IKaggleKeyTester
+{
+    Task<(bool Ok, string? Error)> TestKeyAsync(string apiKey, CancellationToken ct = default);
+}
+
 public sealed record SearchHit(
     string Url,
     string Title,
@@ -78,11 +84,55 @@ public sealed record DiscoveryResult(
     bool Success,
     IReadOnlyList<SearchHit> Hits,
     IReadOnlyList<ProviderKind> ProvidersUsed,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    IReadOnlyList<DatasetCandidateInfo>? Candidates = null);
+
+public sealed record DatasetCandidateInfo(
+    string CanonicalKey,
+    DiscoveryMethod Platform,
+    string ExternalId,
+    string Title,
+    string DatasetPageUrl,
+    string? PrimaryDownloadUrl,
+    string? Description,
+    DatasetModality Modality,
+    DocumentKind PrimaryFormat,
+    long? TotalSizeBytes,
+    long? EstimatedRowCount,
+    IReadOnlyList<ColumnDefinition> Columns,
+    IReadOnlyList<DatasetCandidateFile> Files,
+    IReadOnlyList<string> Tags,
+    IReadOnlyList<Dictionary<string, string?>> SampleRows,
+    string? License,
+    bool RequiresAuth,
+    double PopularityHint = 0.0,
+    DatasetRelevance Relevance = DatasetRelevance.PartialMatch,
+    double RelevanceScore = 0.5,
+    string? RelevanceReason = null);
+
+public interface IDatasetCatalogProvider
+{
+    DiscoveryMethod Platform { get; }
+    Task<IReadOnlyList<DatasetCandidateInfo>> SearchCatalogAsync(
+        IReadOnlyList<string> queries,
+        int maxResults,
+        Guid userId,
+        CancellationToken ct = default);
+}
 
 public interface ISourceDiscoveryService
 {
     Task<DiscoveryResult> DiscoverAsync(string topic, IReadOnlyList<ColumnDefinition>? columns, int maxResults, SearchContext context, CancellationToken ct = default);
+    Task<IReadOnlyList<DatasetCandidateInfo>> DiscoverCatalogAsync(string topic, IReadOnlyList<ColumnDefinition>? requestedColumns, int maxResults, SearchContext context, CancellationToken ct = default);
+}
+
+public interface IDatasetPreviewService
+{
+    Task<DatasetStudio.Application.Dtos.DatasetPreviewDto> PreviewAsync(
+        DatasetStudio.Domain.Entities.DatasetCandidate candidate,
+        Guid userId,
+        int maxRows = 100,
+        CancellationToken ct = default);
 }
 
 public sealed record AiExtractionContext(

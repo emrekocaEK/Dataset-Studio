@@ -70,9 +70,21 @@ public class Source : BaseEntity
     public string? Title { get; set; }
     public string? LastError { get; set; }
     public int RecordCount { get; set; }
+    public SourceProcessingStage ProcessingStage { get; set; } = SourceProcessingStage.Discovered;
+    public CollectionMode CollectionMode { get; set; } = CollectionMode.WebCollection;
+    public DatasetDownloadMode DownloadMode { get; set; } = DatasetDownloadMode.FullDataset;
+    public Guid? DatasetCandidateId { get; set; }
+    public string? SplitHint { get; set; }
+    public long? ExpectedSizeBytes { get; set; }
+    public long? ExpectedRowCount { get; set; }
+    public int? VerifiedRowCount { get; set; }
+    public int MalformedRowCount { get; set; }
+    public string? License { get; set; }
+    public string? OriginalFileName { get; set; }
 
     public Project? Project { get; set; }
     public ResearchJob? Job { get; set; }
+    public DatasetCandidate? DatasetCandidate { get; set; }
     public ICollection<SourceFetch> Fetches { get; set; } = [];
 }
 
@@ -83,7 +95,12 @@ public class SourceFetch : BaseEntity
     public int? HttpStatus { get; set; }
     public string? ContentType { get; set; }
     public long ByteSize { get; set; }
+    public long BytesDownloaded { get; set; }
+    public long? TotalBytes { get; set; }
     public string? Sha256 { get; set; }
+    public string? ETag { get; set; }
+    public bool IsPartial { get; set; }
+    public bool ReusedCachedFile { get; set; }
     public string? StoragePath { get; set; }
     public int DurationMs { get; set; }
     public FetchMethod FetchMethod { get; set; } = FetchMethod.Http;

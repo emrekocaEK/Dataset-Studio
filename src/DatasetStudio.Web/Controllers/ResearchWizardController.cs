@@ -177,7 +177,12 @@ public sealed class ResearchWizardController : Controller
 
         var allowedFormats = model.AllowedFormats is { Count: > 0 }
             ? model.AllowedFormats.Distinct().ToList()
-            : [DocumentKind.Html, DocumentKind.Csv, DocumentKind.Json, DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf, DocumentKind.Parquet];
+            : [DocumentKind.Html, DocumentKind.Csv, DocumentKind.Json, DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf, DocumentKind.Parquet, DocumentKind.Zip];
+
+        if (isAutoSchema && !allowedFormats.Contains(DocumentKind.Zip))
+        {
+            allowedFormats.Add(DocumentKind.Zip);
+        }
 
         if (isAutoSchema && !allowedFormats.Contains(DocumentKind.Parquet))
         {
@@ -187,10 +192,10 @@ public sealed class ResearchWizardController : Controller
         var options = new ResearchOptions
         {
             Urls = parsedUrls,
-            AutoDiscover = model.QuickAutoLaunch || model.AutoDiscover,
+            AutoDiscover = parsedUrls.Count == 0 ? (model.QuickAutoLaunch || model.AutoDiscover) : model.AutoDiscover,
             AutoSchema = isAutoSchema || columns.Count == 0,
             MaxSources = Math.Clamp(model.MaxSources, 1, 5000),
-            MaxDepth = Math.Clamp(model.MaxDepth, 0, 5),
+            MaxDepth = (model.QuickAutoLaunch && parsedUrls.Count == 0) ? 0 : Math.Clamp(model.MaxDepth, 0, 5),
             SameDomainOnly = model.SameDomainOnly,
             MaxPagesPerDomain = Math.Clamp(model.MaxPagesPerDomain, 1, 1000),
             DurationMinutes = durationMinutes,

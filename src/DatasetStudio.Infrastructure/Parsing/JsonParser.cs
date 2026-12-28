@@ -8,6 +8,14 @@ public sealed class JsonParser : IDocumentParser
 {
     public bool CanParse(DocumentKind kind) => kind == DocumentKind.Json;
 
+    public static bool IsHuggingFacePreviewEndpoint(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+            return false;
+        return url.Contains("datasets-server.huggingface.co/rows", StringComparison.OrdinalIgnoreCase)
+               || url.Contains("datasets-server.huggingface.co/first-rows", StringComparison.OrdinalIgnoreCase);
+    }
+
     public ParsedDocument Parse(byte[] content, Uri? baseUrl = null)
     {
         var doc = new ParsedDocument { Kind = DocumentKind.Json };

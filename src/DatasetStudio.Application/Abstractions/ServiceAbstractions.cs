@@ -40,6 +40,11 @@ public interface IImportService
 public interface IDiscoveryService
 {
     Task<Result<DiscoveryResult>> SearchAsync(string topic, Guid? projectId = null, int maxResults = 15, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<DatasetCandidateDto>>> SearchCatalogAsync(string topic, IReadOnlyList<string>? requestedColumns = null, Guid? projectId = null, int maxResults = 20, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<DatasetCandidateDto>>> ListCandidatesAsync(string? topic = null, Guid? projectId = null, CancellationToken ct = default);
+    Task<Result<DatasetPreviewDto>> PreviewCandidateAsync(Guid candidateId, int maxRows = 100, CancellationToken ct = default);
+    Task<Result<DatasetCandidateDto>> ReviewCandidateAsync(Guid candidateId, CandidateReviewStatus status, CancellationToken ct = default);
+    Task<Result<StartCandidateDownloadResult>> StartCandidateDownloadAsync(StartCandidateDownloadRequest request, CancellationToken ct = default);
     Task<Result<IReadOnlyList<ProviderCredentialStatus>>> GetSearchProviderStatusAsync(CancellationToken ct = default);
 }
 

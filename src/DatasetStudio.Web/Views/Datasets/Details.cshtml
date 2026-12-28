@@ -1070,16 +1070,42 @@ else
                                         </div>
                                         <div class="small text-muted text-truncate">@src.Domain</div>
                                     </td>
-                                    <td><span class="ds-badge @MethodBadgeClass(src.DiscoveryMethod)">@src.DiscoveryMethod</span></td>
-                                    <td><partial name="_StatusBadge" model="src.Status" /></td>
-                                    <td><span class="ds-badge ds-badge-slate">@src.DocumentKind</span></td>
+                                    <td>
+                                        <span class="ds-badge @MethodBadgeClass(src.DiscoveryMethod)">@src.DiscoveryMethod</span>
+                                        <div class="small text-muted mt-1">@src.CollectionMode</div>
+                                    </td>
+                                    <td>
+                                        <partial name="_StatusBadge" model="src.Status" />
+                                        <div class="small text-muted mt-1">@src.ProcessingStage</div>
+                                    </td>
+                                    <td>
+                                        <span class="ds-badge ds-badge-slate">@src.DocumentKind</span>
+                                        @if (!string.IsNullOrWhiteSpace(src.SplitHint))
+                                        {
+                                            <span class="badge bg-primary-subtle text-primary ms-1">@src.SplitHint</span>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(src.License))
+                                        {
+                                            <div class="small text-muted mt-1">@src.License</div>
+                                        }
+                                    </td>
                                     <td class="text-end ds-tabular text-muted">@src.Attempts</td>
-                                    <td class="text-end ds-tabular fw-semibold">@src.RecordCount</td>
+                                    <td class="text-end ds-tabular fw-semibold">
+                                        @src.RecordCount
+                                        @if (src.MalformedRowCount > 0)
+                                        {
+                                            <div class="small text-warning fw-normal">(-@src.MalformedRowCount)</div>
+                                        }
+                                    </td>
                                     <td class="small text-muted text-nowrap ds-tabular">
                                         @if (src.LatestHttpStatus.HasValue)
                                         {
                                             <span class="fw-semibold">@src.LatestHttpStatus</span>
                                             <span> · @FormatBytes(src.LatestByteSize)</span>
+                                            if (src.ReusedCachedFile)
+                                            {
+                                                <div class="text-success small">Önbellek</div>
+                                            }
                                         }
                                         else
                                         {

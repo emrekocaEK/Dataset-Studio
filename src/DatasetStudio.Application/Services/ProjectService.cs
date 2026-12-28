@@ -15,6 +15,7 @@ public sealed class ProjectService : IProjectService
     private readonly IRawRecordRepository _rawRecords;
     private readonly ISourceRepository _sources;
     private readonly IResearchJobRepository _jobs;
+    private readonly IDatasetCandidateRepository _candidates;
     private readonly IDatasetVersionRepository _versions;
     private readonly IExportRepository _exports;
     private readonly SchemaService _schemaService;
@@ -32,6 +33,7 @@ public sealed class ProjectService : IProjectService
         IRawRecordRepository rawRecords,
         ISourceRepository sources,
         IResearchJobRepository jobs,
+        IDatasetCandidateRepository candidates,
         IDatasetVersionRepository versions,
         IExportRepository exports,
         SchemaService schemaService,
@@ -48,6 +50,7 @@ public sealed class ProjectService : IProjectService
         _rawRecords = rawRecords;
         _sources = sources;
         _jobs = jobs;
+        _candidates = candidates;
         _versions = versions;
         _exports = exports;
         _schemaService = schemaService;
@@ -207,6 +210,7 @@ public sealed class ProjectService : IProjectService
             await _jobs.RequestActionAsync(j.Id, Domain.Enums.RequestedAction.Stop, ct);
         }
         await _jobs.DeleteByProjectAsync(projectId, ct);
+        await _candidates.DeleteByProjectAsync(projectId, ct);
 
         _projects.Remove(project);
         await _uow.SaveChangesAsync(ct);

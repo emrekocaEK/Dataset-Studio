@@ -202,6 +202,43 @@ public sealed class FixtureWebServer : IAsyncDisposable
         app.MapGet("/data.xlsx", () => Results.File(BuildSampleXlsxBytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "data.xlsx"));
         app.MapGet("/data.pdf", () => Results.File(BuildSamplePdfBytes(), "application/pdf", "data.pdf"));
 
+        app.MapGet("/large-dataset.csv", () =>
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("id,age,income,city");
+            for (var i = 1; i <= 2500; i++)
+                sb.AppendLine($"{i},{20 + (i % 45)},{30000 + (i * 15)},{(i % 2 == 0 ? "Istanbul" : "Ankara")}");
+            var bytes = Encoding.UTF8.GetBytes(sb.ToString());
+            return Results.File(bytes, "text/csv; charset=utf-8", "large-dataset.csv", enableRangeProcessing: true);
+        });
+
+        app.MapGet("/bundle.zip", () =>
+        {
+            using var ms = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var train = zip.CreateEntry("train.csv");
+                using (var sw = new StreamWriter(train.Open(), Encoding.UTF8))
+                {
+                    sw.WriteLine("id,name,label");
+                    for (var i = 1; i <= 300; i++) sw.WriteLine($"{i},TrainItem{i},A");
+                }
+                var test = zip.CreateEntry("test.csv");
+                using (var sw = new StreamWriter(test.Open(), Encoding.UTF8))
+                {
+                    sw.WriteLine("id,name,label");
+                    for (var i = 301; i <= 400; i++) sw.WriteLine($"{i},TestItem{i},B");
+                }
+            }
+            return Results.File(ms.ToArray(), "application/zip", "bundle.zip", enableRangeProcessing: true);
+        });
+
+        app.MapGet("/empty-page", () => Results.Content("""
+            <!DOCTYPE html>
+            <html><head><title>Empty Info Page</title></head>
+            <body><p>Welcome. Nothing structured here.</p></body></html>
+            """, "text/html; charset=utf-8"));
+
         app.MapGet("/flaky", () =>
         {
             var attempt = _flakyAttempts.AddOrUpdate("default", 1, (_, prev) => prev + 1);

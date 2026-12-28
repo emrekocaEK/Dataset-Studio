@@ -22,6 +22,7 @@ public sealed class SettingsService : ISettingsService
     private readonly IAiExtractionProvider _gemini;
     private readonly IEnumerable<ISearchProvider> _searchProviders;
     private readonly IScrapeProvider _firecrawl;
+    private readonly IKaggleKeyTester? _kaggleTester;
     private readonly ICurrentUser _currentUser;
     private readonly IAuditLogger _audit;
 
@@ -32,7 +33,8 @@ public sealed class SettingsService : ISettingsService
         IEnumerable<ISearchProvider> searchProviders,
         IScrapeProvider firecrawl,
         ICurrentUser currentUser,
-        IAuditLogger audit)
+        IAuditLogger audit,
+        IKaggleKeyTester? kaggleTester = null)
     {
         _credentials = credentials;
         _settings = settings;
@@ -41,6 +43,7 @@ public sealed class SettingsService : ISettingsService
         _firecrawl = firecrawl;
         _currentUser = currentUser;
         _audit = audit;
+        _kaggleTester = kaggleTester;
     }
 
     public async Task<Result<IReadOnlyList<ProviderCredentialStatus>>> GetProviderStatusesAsync(CancellationToken ct = default)
@@ -100,6 +103,9 @@ public sealed class SettingsService : ISettingsService
             ProviderKind.Gemini => await _gemini.TestKeyAsync(key, ct),
             ProviderKind.Firecrawl => await _firecrawl.TestKeyAsync(key, ct),
             ProviderKind.Tavily => await TestTavilyAsync(key, ct),
+            ProviderKind.Kaggle => _kaggleTester is not null
+                ? await _kaggleTester.TestKeyAsync(key, ct)
+                : (Ok: false, Error: "Kaggle provider is not registered."),
             _ => (Ok: false, Error: $"Unsupported provider: {provider}")
         };
 

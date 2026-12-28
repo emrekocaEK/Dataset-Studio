@@ -76,6 +76,17 @@ public interface ISourceRepository
     void Update(Source source);
     Task<IReadOnlyDictionary<DiscoveryMethod, int>> CountByDiscoveryMethodAsync(Guid? ownerId, CancellationToken ct = default);
     Task<IReadOnlyDictionary<DocumentKind, int>> CountByDocumentKindAsync(Guid? ownerId, CancellationToken ct = default);
+    Task<SourceFetch?> FindVerifiedCachedFetchAsync(Guid? projectId, string? normalizedUrl, string? expectedChecksum, CancellationToken ct = default);
+}
+
+public interface IDatasetCandidateRepository
+{
+    Task<DatasetCandidate?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    Task<DatasetCandidate?> GetByCanonicalKeyAsync(Guid ownerId, string canonicalKey, CancellationToken ct = default);
+    Task<IReadOnlyList<DatasetCandidate>> ListByOwnerAsync(Guid ownerId, string? topic = null, Guid? projectId = null, CancellationToken ct = default);
+    Task<IReadOnlyList<DatasetCandidate>> UpsertRangeAsync(Guid ownerId, IReadOnlyList<DatasetCandidate> candidates, CancellationToken ct = default);
+    void Update(DatasetCandidate candidate);
+    Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default);
 }
 
 public interface IRawRecordRepository

@@ -43,9 +43,27 @@ public static partial class DependencyInjection
 
         services.AddHttpClient(GitHubDatasetSearchProvider.HttpClientName, client =>
         {
-            client.Timeout = TimeSpan.FromSeconds(12);
+            client.Timeout = TimeSpan.FromSeconds(15);
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
             client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+        });
+
+        services.AddHttpClient(KaggleDatasetProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
+        });
+
+        services.AddHttpClient(UciDatasetProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
+        });
+
+        services.AddHttpClient(ZenodoDatasetProvider.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DatasetStudio/1.0");
         });
 
         services.AddScoped<IAiExtractionProvider, GeminiProvider>();
@@ -53,9 +71,22 @@ public static partial class DependencyInjection
         services.AddScoped<ISearchProvider, FirecrawlSearchProvider>();
         services.AddScoped<ISearchProvider, GeminiGroundedSearchProvider>();
         services.AddScoped<IScrapeProvider, FirecrawlScrapeProvider>();
+
         services.AddSingleton<HuggingFaceDatasetProvider>();
         services.AddSingleton<GitHubDatasetSearchProvider>();
+        services.AddScoped<KaggleDatasetProvider>();
+        services.AddScoped<IKaggleKeyTester>(sp => sp.GetRequiredService<KaggleDatasetProvider>());
+        services.AddSingleton<UciDatasetProvider>();
+        services.AddSingleton<ZenodoDatasetProvider>();
+
+        services.AddScoped<IDatasetCatalogProvider>(sp => sp.GetRequiredService<HuggingFaceDatasetProvider>());
+        services.AddScoped<IDatasetCatalogProvider>(sp => sp.GetRequiredService<KaggleDatasetProvider>());
+        services.AddScoped<IDatasetCatalogProvider>(sp => sp.GetRequiredService<GitHubDatasetSearchProvider>());
+        services.AddScoped<IDatasetCatalogProvider>(sp => sp.GetRequiredService<UciDatasetProvider>());
+        services.AddScoped<IDatasetCatalogProvider>(sp => sp.GetRequiredService<ZenodoDatasetProvider>());
+
         services.AddScoped<ISourceDiscoveryService, SourceDiscoveryService>();
+        services.AddScoped<IDatasetPreviewService, DatasetPreviewService>();
         services.AddScoped<IRecordExtractor, RecordExtractor>();
     }
 }

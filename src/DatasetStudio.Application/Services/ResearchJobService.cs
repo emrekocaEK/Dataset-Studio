@@ -369,7 +369,18 @@ public sealed class ResearchJobService : IResearchJobService
                 s.RecordCount,
                 latestFetch?.Id,
                 latestFetch?.HttpStatus,
-                latestFetch?.ByteSize));
+                latestFetch?.ByteSize,
+                s.ProcessingStage,
+                s.CollectionMode,
+                s.DownloadMode,
+                s.SplitHint,
+                s.ExpectedRowCount,
+                s.VerifiedRowCount,
+                s.MalformedRowCount,
+                s.License,
+                s.OriginalFileName,
+                latestFetch?.ReusedCachedFile ?? false,
+                latestFetch?.Sha256));
         }
 
         return Result<IReadOnlyList<SourceItemDto>>.Success(dtos);

@@ -7,8 +7,6 @@ namespace DatasetStudio.Infrastructure.Parsing;
 
 public sealed class ParquetParser : IDocumentParser
 {
-    private const int MaxRows = 25_000;
-
     public bool CanParse(DocumentKind kind) => kind == DocumentKind.Parquet;
 
     public ParsedDocument Parse(byte[] content, Uri? baseUrl = null)
@@ -19,47 +17,49 @@ public sealed class ParquetParser : IDocumentParser
 
         try
         {
-            var table = ParseAsync(content).GetAwaiter().GetResult();
-            if (table is not null)
-                doc.Tables.Add(table);
+            using var ms = new MemoryStream(content, writable: false);
+            return ParseStreamAsync(ms, maxRows: null, CancellationToken.None).GetAwaiter().GetResult();
         }
         catch
         {
-            // Leave doc without tables if Parquet payload is corrupt.
+            return doc;
         }
-
-        return doc;
     }
 
-    private static async Task<ParsedTable?> ParseAsync(byte[] content)
+    public async Task<ParsedDocument> ParseStreamAsync(Stream stream, int? maxRows = null, CancellationToken ct = default)
     {
-        using var ms = new MemoryStream(content, writable: false);
-        using var reader = await ParquetReader.CreateAsync(ms);
+        var doc = new ParsedDocument { Kind = DocumentKind.Parquet };
+        if (stream.CanSeek && stream.Length == 0)
+            return doc;
+
+        using var reader = await ParquetReader.CreateAsync(stream, cancellationToken: ct);
         var dataFields = reader.Schema.GetDataFields();
         if (dataFields.Length == 0)
-            return null;
+            return doc;
 
         var table = new ParsedTable
         {
             Headers = dataFields.Select(f => f.Name).ToList()
         };
 
+        var limit = maxRows ?? int.MaxValue;
         var totalRowsRead = 0;
-        for (var rg = 0; rg < reader.RowGroupCount && totalRowsRead < MaxRows; rg++)
+        for (var rg = 0; rg < reader.RowGroupCount && totalRowsRead < limit; rg++)
         {
+            ct.ThrowIfCancellationRequested();
             using var groupReader = reader.OpenRowGroupReader(rg);
             var columns = new Array[dataFields.Length];
             var groupRowCount = 0;
 
             for (var c = 0; c < dataFields.Length; c++)
             {
-                var col = await groupReader.ReadColumnAsync(dataFields[c]);
+                var col = await groupReader.ReadColumnAsync(dataFields[c], ct);
                 columns[c] = col.Data;
                 if (c == 0)
                     groupRowCount = col.Data.Length;
             }
 
-            var toTake = Math.Min(groupRowCount, MaxRows - totalRowsRead);
+            var toTake = Math.Min(groupRowCount, limit - totalRowsRead);
             for (var r = 0; r < toTake; r++)
             {
                 var row = new List<string?>(dataFields.Length);
@@ -79,7 +79,28 @@ public sealed class ParquetParser : IDocumentParser
             totalRowsRead += toTake;
         }
 
-        return table.Rows.Count > 0 ? table : null;
+        if (table.Rows.Count > 0)
+            doc.Tables.Add(table);
+
+        return doc;
+    }
+
+    public static async Task<long?> GetTotalRowCountAsync(Stream stream, CancellationToken ct = default)
+    {
+        try
+        {
+            if (stream.CanSeek)
+                stream.Position = 0;
+            using var reader = await ParquetReader.CreateAsync(stream, cancellationToken: ct);
+            long total = 0;
+            for (var i = 0; i < reader.RowGroupCount; i++)
+                total += reader.RowGroups[i].RowCount;
+            return total;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? FormatValue(object? value)

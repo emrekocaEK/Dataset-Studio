@@ -9,6 +9,8 @@
   "settings.integrations.tavily.desc": "Yüksek kaliteli veri kaynaklarını otomatik bulmak için AI tabanlı web arama keşfi.",
   "settings.integrations.firecrawl.name": "Firecrawl",
   "settings.integrations.firecrawl.desc": "Modern dinamik web siteleri için JavaScript destekli kazıma ve temiz Markdown çıkarma.",
+  "settings.integrations.kaggle.name": "Kaggle Datasets",
+  "settings.integrations.kaggle.desc": "Resmî Kaggle API üzerinden tam veri seti araması ve indirme ('username:key', kaggle.json veya KGAT_ token girin).",
   "settings.status.connected": "Bağlı",
   "settings.status.envFallback": "Ortam Değişkeni",
   "settings.status.notConfigured": "Yapılandırılmadı",

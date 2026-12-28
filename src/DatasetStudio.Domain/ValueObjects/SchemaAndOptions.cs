@@ -23,6 +23,13 @@ public sealed class ResearchOptions
     public List<string> Urls { get; set; } = [];
     public bool AutoDiscover { get; set; } = true;
     public bool AutoSchema { get; set; } = true;
+    public CollectionMode CollectionMode { get; set; } = CollectionMode.WebCollection;
+    public DatasetDownloadMode DownloadMode { get; set; } = DatasetDownloadMode.FullDataset;
+    public Guid? DatasetCandidateId { get; set; }
+    public List<string> SelectedFileUrls { get; set; } = [];
+    public Dictionary<string, string> FileSplitMap { get; set; } = [];
+    public bool ConfirmLargeDownload { get; set; }
+    public long MaxDownloadBytes { get; set; } = 1024L * 1024 * 1024;
     public int MaxSources { get; set; } = 200;
     public int MaxDepth { get; set; } = 1;
     public bool SameDomainOnly { get; set; } = true;
@@ -38,7 +45,8 @@ public sealed class ResearchOptions
         DocumentKind.Jsonl,
         DocumentKind.Xlsx,
         DocumentKind.Pdf,
-        DocumentKind.Parquet
+        DocumentKind.Parquet,
+        DocumentKind.Zip
     ];
     public List<string> IncludeKeywords { get; set; } = [];
     public List<string> ExcludeKeywords { get; set; } = [];

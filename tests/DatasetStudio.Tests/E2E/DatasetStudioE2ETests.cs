@@ -501,6 +501,161 @@ public sealed partial class DatasetStudioE2ETests
     }
 
     [SkippableFact]
+    public async Task S19_Preview100_Vs_FullDownload_CacheReuse_ZipSplits_And_NoDataStage()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        await using var fixture = await FixtureWebServer.StartAsync();
+        await using var factory = new DatasetStudioWebFactory(db.ConnectionString);
+        await factory.WaitForDatabaseReadyAsync();
+        using var http = new AntiforgeryHttpClient(factory);
+
+        await RegisterAdminAsync(http);
+
+        // Seed a DatasetCandidate pointing to fixture /large-dataset.csv (2,500 rows with HTTP Range)
+        Guid candidateId;
+        Guid ownerId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+            ownerId = (await um.FindByEmailAsync(AdminEmail))!.Id;
+            var candRepo = scope.ServiceProvider.GetRequiredService<IDatasetCandidateRepository>();
+            var cand = new DatasetCandidate
+            {
+                OwnerId = ownerId,
+                SearchTopic = "large csv test",
+                CanonicalKey = "url:fixture/large-dataset",
+                Platform = DiscoveryMethod.GitHub,
+                ExternalId = "fixture/large-dataset",
+                Title = "Fixture Large CSV (2500 rows)",
+                DatasetPageUrl = $"{fixture.BaseUrl}/large-dataset.csv",
+                PrimaryDownloadUrl = $"{fixture.BaseUrl}/large-dataset.csv",
+                Description = "2500-row range-capable fixture dataset",
+                Relevance = DatasetRelevance.HighMatch,
+                RelevanceScore = 0.95,
+                Modality = DatasetModality.Tabular,
+                PrimaryFormat = DocumentKind.Csv,
+                EstimatedRowCount = 2500,
+                License = "CC0-1.0"
+            };
+            cand.SetFiles([new DatasetCandidateFile("large-dataset.csv", $"{fixture.BaseUrl}/large-dataset.csv", DocumentKind.Csv, null, null, null, 2500)]);
+            var saved = await candRepo.UpsertRangeAsync(ownerId, [cand]);
+            candidateId = saved[0].Id;
+        }
+
+        // 1. Preview returns 100 rows and persists 0 records to DatasetRecords
+        using (var pvResp = await http.PostJsonAsync("/Discovery", "/Discovery/PreviewCandidate", new { candidateId, maxRows = 100 }))
+        {
+            var body = await pvResp.Content.ReadAsStringAsync();
+            Assert.True(pvResp.StatusCode == HttpStatusCode.OK, $"Preview failed: {body}");
+            using var doc = JsonDocument.Parse(body);
+            var pv = doc.RootElement.GetProperty("preview");
+            Assert.True(pv.GetProperty("isPreviewOnly").GetBoolean());
+            Assert.Equal(100, pv.GetProperty("previewRowCount").GetInt32());
+        }
+
+        await using var conn = await db.OpenConnectionAsync();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """SELECT COUNT(*) FROM "DatasetRecords" """;
+            Assert.Equal(0L, Convert.ToInt64(await cmd.ExecuteScalarAsync()));
+        }
+
+        // 2. Full Download persists ALL 2,500 rows (not 100!)
+        Guid jobId;
+        Guid projectId;
+        using (var dlResp = await http.PostJsonAsync("/Discovery", "/Discovery/DownloadCandidate", new
+        {
+            candidateId,
+            createNewProject = true,
+            newProjectName = "Full CSV Project",
+            downloadMode = "FullDataset",
+            confirmLargeDownload = true
+        }))
+        {
+            var body = await dlResp.Content.ReadAsStringAsync();
+            Assert.True(dlResp.StatusCode == HttpStatusCode.OK, $"Download failed: {body}");
+            using var doc = JsonDocument.Parse(body);
+            var res = doc.RootElement.GetProperty("result");
+            jobId = res.GetProperty("jobId").GetGuid();
+            projectId = res.GetProperty("projectId").GetGuid();
+        }
+
+        var done1 = await WaitForJobStatusAsync(http, jobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(30));
+        Assert.Equal(ResearchJobStatus.Completed, done1.Status);
+        Assert.Equal(2500, done1.RecordCount);
+        Assert.Equal(2500, await CountTableByProjectAsync(conn, "DatasetRecords", projectId));
+
+        // 3. Re-downloading same file into SAME project reuses cached verified file (ReusedCachedFile = true)
+        Guid jobId2;
+        using (var dlResp2 = await http.PostJsonAsync("/Discovery", "/Discovery/DownloadCandidate", new
+        {
+            candidateId,
+            projectId,
+            createNewProject = false,
+            downloadMode = "FullDataset",
+            confirmLargeDownload = true
+        }))
+        {
+            using var doc = JsonDocument.Parse(await dlResp2.Content.ReadAsStringAsync());
+            jobId2 = doc.RootElement.GetProperty("result").GetProperty("jobId").GetGuid();
+        }
+        var done2 = await WaitForJobStatusAsync(http, jobId2, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(30));
+        Assert.Equal(ResearchJobStatus.Completed, done2.Status);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """SELECT COUNT(*) FROM "SourceFetches" sf JOIN "Sources" s ON s."Id" = sf."SourceId" WHERE s."JobId" = @jid AND sf."ReusedCachedFile" = TRUE""";
+            cmd.Parameters.AddWithValue("jid", jobId2);
+            Assert.True(Convert.ToInt64(await cmd.ExecuteScalarAsync()) >= 1, "Expected second download to reuse cached verified file.");
+        }
+
+        // 4. ZIP bundle preserves Train (300) and Test (100) splits
+        Guid zipProjId = await CreateProjectAsync(http, "Zip Split Project", "auto");
+        Guid zipJobId;
+        using (var launch = await http.PostFormAsync("/ResearchJobs/New", "/ResearchJobs/New",
+        [
+            new("ProjectMode", "existing"),
+            new("ProjectId", zipProjId.ToString()),
+            new("JobName", "Zip Bundle Job"),
+            new("Topic", "Zip"),
+            new("SchemaMode", "auto"),
+            new("QuickAutoLaunch", "true"),
+            new("UrlsText", $"{fixture.BaseUrl}/bundle.zip"),
+            new("AutoDiscover", "false"),
+            new("ColumnsJson", "[]")
+        ]))
+        {
+            Assert.True(launch.StatusCode == HttpStatusCode.Redirect);
+            zipJobId = Guid.Parse(launch.Headers.Location!.ToString().Split('/').Last());
+        }
+        var zipDone = await WaitForJobStatusAsync(http, zipJobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(30));
+        Assert.Equal(ResearchJobStatus.Completed, zipDone.Status);
+        Assert.Equal(400, await CountTableByProjectAsync(conn, "DatasetRecords", zipProjId));
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """SELECT COUNT(*) FROM "DatasetRecords" WHERE "ProjectId" = @pid AND "Split" = 'Train'""";
+            cmd.Parameters.AddWithValue("pid", zipProjId);
+            Assert.Equal(300L, Convert.ToInt64(await cmd.ExecuteScalarAsync()));
+            cmd.CommandText = """SELECT COUNT(*) FROM "DatasetRecords" WHERE "ProjectId" = @pid AND "Split" = 'Test'""";
+            Assert.Equal(100L, Convert.ToInt64(await cmd.ExecuteScalarAsync()));
+        }
+
+        // 5. HTTP 200 empty page ends as NoData / ProcessingStage=NoDataFound (NOT Done/Completed!)
+        var emptyJobId = await LaunchResearchJobAsync(
+            http, zipProjId, "Empty 200 Page Job", [$"{fixture.BaseUrl}/empty-page"], maxDepth: 0, maxRetries: 1, parallelism: 1);
+        var emptyDone = await WaitForJobStatusAsync(http, emptyJobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(20));
+        Assert.Equal(ResearchJobStatus.Failed, emptyDone.Status);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """SELECT "Status", "ProcessingStage" FROM "Sources" WHERE "JobId" = @jid""";
+            cmd.Parameters.AddWithValue("jid", emptyJobId);
+            await using var rdr = await cmd.ExecuteReaderAsync();
+            Assert.True(await rdr.ReadAsync());
+            Assert.Equal("NoData", rdr.GetString(0));
+            Assert.Equal("NoDataFound", rdr.GetString(1));
+        }
+    }
+
+    [SkippableFact]
     public async Task S06_UploadImport_Csv_Json_Jsonl_Xlsx_Pdf()
     {
         await using var db = await ThrowawayDatabase.CreateAsync();

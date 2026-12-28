@@ -1,5 +1,7 @@
 using DatasetStudio.Application.Abstractions;
 using DatasetStudio.Application.Dtos;
+using DatasetStudio.Domain.Enums;
+using DatasetStudio.Domain.Rules;
 using DatasetStudio.Domain.ValueObjects;
 using DatasetStudio.Web.Localization;
 using DatasetStudio.Web.ViewModels;
@@ -15,7 +17,7 @@ public sealed class DiscoveryController : Controller
     private const long MaxSingleFileBytes = 100L * 1024 * 1024; // 100 MB
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".csv", ".json", ".jsonl", ".xlsx", ".pdf", ".parquet"
+        ".csv", ".json", ".jsonl", ".xlsx", ".pdf", ".parquet", ".zip"
     };
 
     private readonly IDiscoveryService _discoveryService;
@@ -39,17 +41,27 @@ public sealed class DiscoveryController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> Index(string? topic = null, Guid? projectId = null, CancellationToken ct = default)
+    public async Task<IActionResult> Index(string? topic = null, Guid? projectId = null, string? tab = null, CancellationToken ct = default)
     {
         var providersResult = await _discoveryService.GetSearchProviderStatusAsync(ct);
         var projectsResult = await _projectService.ListAsync(includeArchived: false, ct: ct);
+        var candidatesResult = await _discoveryService.ListCandidatesAsync(topic, projectId, ct);
+
+        var normalizedTab = tab?.ToLowerInvariant() switch
+        {
+            "web" => "web",
+            "files" => "files",
+            _ => "datasets"
+        };
 
         var model = new DiscoveryIndexViewModel
         {
             Providers = providersResult.IsSuccess && providersResult.Value is not null ? providersResult.Value : [],
             Projects = projectsResult.IsSuccess && projectsResult.Value is not null ? projectsResult.Value : [],
+            InitialCandidates = candidatesResult.IsSuccess && candidatesResult.Value is not null ? candidatesResult.Value : [],
             InitialTopic = topic,
             InitialProjectId = projectId,
+            InitialTab = normalizedTab,
             ErrorMessage = providersResult.IsFailure ? providersResult.ErrorMessage : null
         };
 
@@ -90,8 +102,142 @@ public sealed class DiscoveryController : Controller
                 snippet = h.Snippet,
                 score = Math.Round(h.Score, 2),
                 provider = h.Provider.ToString()
-            }).ToList()
+            }).ToList(),
+            candidates = discovery.Candidates
         });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SearchCatalog([FromBody] DiscoveryCatalogSearchRequestModel? request, CancellationToken ct = default)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Topic))
+        {
+            return BadRequest(new { ok = false, message = _localizer["discovery.search.topicRequired"].Value });
+        }
+
+        var reqCols = ParseColumnsList(request.RequestedColumnsText);
+        var maxResults = Math.Clamp(request.MaxResults <= 0 ? 20 : request.MaxResults, 1, 50);
+
+        var result = await _discoveryService.SearchCatalogAsync(request.Topic.Trim(), reqCols, request.ProjectId, maxResults, ct);
+        if (result.IsFailure || result.Value is null)
+        {
+            return BadRequest(new { ok = false, message = result.ErrorMessage ?? _localizer["discovery.search.error"].Value });
+        }
+
+        return Ok(new { ok = true, candidates = result.Value });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> PreviewCandidate([FromBody] DiscoveryPreviewRequestModel? request, CancellationToken ct = default)
+    {
+        if (request is null || request.CandidateId == Guid.Empty)
+            return BadRequest(new { ok = false, message = _localizer["common.unexpectedError"].Value });
+
+        var result = await _discoveryService.PreviewCandidateAsync(request.CandidateId, Math.Clamp(request.MaxRows <= 0 ? 100 : request.MaxRows, 1, 100), ct);
+        if (result.IsFailure || result.Value is null)
+            return BadRequest(new { ok = false, message = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value });
+
+        return Ok(new { ok = true, preview = result.Value });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ReviewCandidate([FromBody] DiscoveryReviewRequestModel? request, CancellationToken ct = default)
+    {
+        if (request is null || request.CandidateId == Guid.Empty)
+            return BadRequest(new { ok = false, message = _localizer["common.unexpectedError"].Value });
+
+        var result = await _discoveryService.ReviewCandidateAsync(request.CandidateId, request.Status, ct);
+        if (result.IsFailure || result.Value is null)
+            return BadRequest(new { ok = false, message = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value });
+
+        return Ok(new { ok = true, candidate = result.Value });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DownloadCandidate([FromBody] StartCandidateDownloadRequest? request, CancellationToken ct = default)
+    {
+        if (request is null || request.CandidateId == Guid.Empty)
+            return BadRequest(new { ok = false, message = _localizer["common.unexpectedError"].Value });
+
+        var result = await _discoveryService.StartCandidateDownloadAsync(request, ct);
+        if (result.IsFailure || result.Value is null)
+            return BadRequest(new { ok = false, message = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value });
+
+        return Ok(new { ok = true, result = result.Value });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> StartWebCollection([FromBody] DiscoveryWebCollectionRequestModel? request, CancellationToken ct = default)
+    {
+        if (request is null)
+            return BadRequest(new { ok = false, message = _localizer["common.unexpectedError"].Value });
+
+        var urls = (request.UrlsText ?? string.Empty)
+            .Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (urls.Count == 0 && string.IsNullOrWhiteSpace(request.Topic))
+            return BadRequest(new { ok = false, message = _localizer["discovery.search.topicRequired"].Value });
+
+        var colNames = ParseColumnsList(request.RequestedColumnsText);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var columns = colNames.Select(raw =>
+        {
+            var id = ColumnNameSanitizer.ToIdentifier(raw, used);
+            return new ColumnDefinition { Name = id, DisplayName = raw, DataType = ColumnDataType.Text };
+        }).ToList();
+
+        Guid targetProjectId;
+        if (request.CreateNewProject || !request.ProjectId.HasValue || request.ProjectId.Value == Guid.Empty)
+        {
+            var projName = !string.IsNullOrWhiteSpace(request.NewProjectName)
+                ? request.NewProjectName.Trim()
+                : !string.IsNullOrWhiteSpace(request.Topic)
+                    ? $"{request.Topic.Trim()[..Math.Min(request.Topic.Trim().Length, 60)]} (Web)"
+                    : $"Web Collection {DateTime.Now:yyyy-MM-dd HH:mm}";
+
+            var created = await _projectService.CreateAsync(new CreateProjectRequest(projName, "Web'den yeni veri toplama", request.Topic?.Trim(), columns), ct);
+            if (created.IsFailure || created.Value is null)
+                return BadRequest(new { ok = false, message = created.ErrorMessage ?? _localizer["common.unexpectedError"].Value });
+            targetProjectId = created.Value.Id;
+        }
+        else
+        {
+            targetProjectId = request.ProjectId.Value;
+        }
+
+        var options = new ResearchOptions
+        {
+            Urls = urls,
+            AutoDiscover = urls.Count == 0 && !string.IsNullOrWhiteSpace(request.Topic),
+            AutoSchema = columns.Count == 0,
+            CollectionMode = CollectionMode.WebCollection,
+            MaxDepth = Math.Clamp(request.MaxDepth, 0, 2),
+            MaxSources = Math.Clamp(request.MaxSources <= 0 ? 25 : request.MaxSources, 1, 500),
+            SameDomainOnly = true,
+            UseAiExtraction = request.UseAiExtraction,
+            RespectRobotsTxt = true
+        };
+
+        var jobName = !string.IsNullOrWhiteSpace(request.Topic)
+            ? $"Web: {request.Topic.Trim()[..Math.Min(request.Topic.Trim().Length, 60)]}"
+            : $"Web Collection ({urls.Count} URL)";
+
+        var jobRes = await _researchJobService.CreateAndStartAsync(new CreateResearchJobRequest(
+            targetProjectId, jobName, request.Topic?.Trim(), options, columns.Count > 0 ? columns : null), ct);
+
+        if (jobRes.IsFailure || jobRes.Value is null)
+            return BadRequest(new { ok = false, message = jobRes.ErrorMessage ?? _localizer["common.unexpectedError"].Value });
+
+        var redirectUrl = Url.Action("Details", "ResearchJobs", new { id = jobRes.Value.Id }) ?? $"/ResearchJobs/Details/{jobRes.Value.Id}";
+        return Ok(new { ok = true, jobId = jobRes.Value.Id, redirectUrl });
     }
 
     [HttpPost]
@@ -123,6 +269,7 @@ public sealed class DiscoveryController : Controller
         {
             Urls = validUrls,
             AutoDiscover = false,
+            CollectionMode = CollectionMode.WebCollection,
             MaxSources = Math.Max(validUrls.Count, 50),
             MaxDepth = 0,
             SameDomainOnly = true,
@@ -162,7 +309,7 @@ public sealed class DiscoveryController : Controller
             }
 
             TempData["Error"] = message;
-            return RedirectToAction(nameof(Index));
+            return RedirectToAction(nameof(Index), new { tab = "files" });
         }
 
         if (form.Files is null || form.Files.Count == 0)
@@ -249,5 +396,15 @@ public sealed class DiscoveryController : Controller
                 await s.DisposeAsync();
             }
         }
+    }
+
+    private static List<string> ParseColumnsList(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return [];
+        return raw.Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(50)
+            .ToList();
     }
 }

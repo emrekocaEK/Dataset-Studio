@@ -48,6 +48,7 @@ public static partial class DependencyInjection
         services.AddScoped<IResearchJobRepository, ResearchJobRepository>();
         services.AddScoped<IJobEventRepository, JobEventRepository>();
         services.AddScoped<ISourceRepository, SourceRepository>();
+        services.AddScoped<IDatasetCandidateRepository, DatasetCandidateRepository>();
         services.AddScoped<IRawRecordRepository, RawRecordRepository>();
         services.AddScoped<IDatasetRecordRepository, DatasetRecordRepository>();
         services.AddScoped<IFilterRunRepository, FilterRunRepository>();

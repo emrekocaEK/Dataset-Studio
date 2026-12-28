@@ -24,7 +24,18 @@ public static partial class SchemaMapper
         ["quantity", "adet", "miktar", "count", "sayi", "qty", "stock", "stok"],
         ["status", "durum", "state"],
         ["author", "yazar", "creator", "owner", "sahip"],
-        ["image", "resim", "gorsel", "photo", "foto", "thumbnail", "img"]
+        ["image", "resim", "gorsel", "photo", "foto", "thumbnail", "img"],
+        ["age", "yas", "patientage", "hasta_yasi", "hastayasi"],
+        ["gender", "sex", "cinsiyet"],
+        ["diagnosis", "tani", "teshis", "target", "class", "outcome", "sonuc", "etiket", "hastalık", "hastalik", "disease"],
+        ["income", "gelir", "salary", "maas", "wage", "earning", "kazanc"],
+        ["weight", "agirlik", "kilo", "mass"],
+        ["height", "boy", "length", "uzunluk"],
+        ["bmi", "vki", "bodymassindex"],
+        ["education", "egitim", "ogrenim"],
+        ["occupation", "meslek", "job", "work"],
+        ["zip", "zipcode", "postal", "postakodu"],
+        ["percent", "percentage", "oran", "yuzde", "rate"]
     ];
 
     private static readonly Dictionary<string, int> SynonymIndex = BuildSynonymIndex();

@@ -9,6 +9,8 @@ using DatasetStudio.Application.Processing;
 using DatasetStudio.Domain.Entities;
 using DatasetStudio.Domain.Enums;
 using DatasetStudio.Domain.ValueObjects;
+using DatasetStudio.Infrastructure.Connectors;
+using DatasetStudio.Infrastructure.Parsing;
 using DatasetStudio.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -102,7 +104,7 @@ public sealed class ResearchJobRunner
             try
             {
                 // Step 1: Seed sources once
-                if (!isSeeded && jobKind == JobKind.Research)
+                if (!isSeeded && jobKind is JobKind.Research or JobKind.DatasetDownload or JobKind.WebCollection)
                 {
                     await SeedSourcesAsync(jobId, projectId, ownerId, topic, options, columnsHolder.Current, jobCts.Token);
                     await EmitProgressAsync(jobId, throttle, force: true);
@@ -294,14 +296,45 @@ public sealed class ResearchJobRunner
                 Url = candidateUrl,
                 NormalizedUrl = normalized,
                 Domain = domain,
-                DiscoveryMethod = DiscoveryMethod.UserInput,
+                DiscoveryMethod = options.DatasetCandidateId.HasValue ? DiscoveryMethod.HuggingFace : DiscoveryMethod.UserInput,
                 Depth = 0,
                 Status = SourceStatus.Pending,
+                ProcessingStage = SourceProcessingStage.Discovered,
+                CollectionMode = options.DatasetCandidateId.HasValue ? CollectionMode.ReadyDatasets : options.CollectionMode,
+                DownloadMode = options.DownloadMode,
+                DatasetCandidateId = options.DatasetCandidateId,
+                SplitHint = LookupSplitHint(options.FileSplitMap, rawUrl.Trim(), candidateUrl, normalized),
                 CreatedAt = _clock.UtcNow
             };
 
+            if (options.DatasetCandidateId.HasValue)
+            {
+                var candRepo = scope.ServiceProvider.GetService<IDatasetCandidateRepository>();
+                var cand = candRepo is not null ? await candRepo.GetByIdAsync(options.DatasetCandidateId.Value, ct) : null;
+                if (cand is not null)
+                {
+                    src.DiscoveryMethod = cand.Platform;
+                    src.License = cand.License;
+                    src.ExpectedRowCount = cand.EstimatedRowCount;
+                    var fMeta = cand.GetFiles().FirstOrDefault(f =>
+                        string.Equals(f.DownloadUrl, rawUrl.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(f.DownloadUrl, candidateUrl, StringComparison.OrdinalIgnoreCase));
+                    if (fMeta is not null)
+                    {
+                        src.ExpectedSizeBytes = fMeta.SizeBytes;
+                        src.ExpectedRowCount = fMeta.EstimatedRows ?? cand.EstimatedRowCount;
+                        src.SplitHint = fMeta.Split ?? src.SplitHint;
+                        src.OriginalFileName = Path.GetFileName(fMeta.Path);
+                        src.DocumentKind = fMeta.Format;
+                    }
+                }
+            }
+
             if (await sources.AddIfNewAsync(src, ct))
+            {
                 addedCount++;
+                await AddEventAsync(jobId, EventLevel.Info, $"[Kaynak bulundu] {candidateUrl}", candidateUrl, ct);
+            }
         }
 
         // Auto-discover via search providers
@@ -351,6 +384,11 @@ public sealed class ResearchJobRunner
                         DiscoveryMethod = method,
                         Depth = 0,
                         Status = SourceStatus.Pending,
+                        ProcessingStage = SourceProcessingStage.Discovered,
+                        CollectionMode = method is DiscoveryMethod.HuggingFace or DiscoveryMethod.GitHub or DiscoveryMethod.Kaggle or DiscoveryMethod.Uci or DiscoveryMethod.Zenodo
+                            ? CollectionMode.ReadyDatasets
+                            : CollectionMode.WebCollection,
+                        DownloadMode = DatasetDownloadMode.FullDataset,
                         Title = Truncate(hit.Title, 500),
                         CreatedAt = _clock.UtcNow
                     };
@@ -510,33 +548,55 @@ public sealed class ResearchJobRunner
 
         try
         {
-            byte[] contentBytes;
+            byte[]? contentBytes = null;
             string? contentType = tracked.ContentType;
             SourceFetch fetch;
             Uri? baseUri = null;
             string? markdownContent = null;
+            var storagePathForRead = (string?)null;
+            var isLargeBinaryOnDisk = false;
 
             if (tracked.DiscoveryMethod == DiscoveryMethod.Upload || tracked.Url.StartsWith("upload://", StringComparison.OrdinalIgnoreCase))
             {
+                tracked.ProcessingStage = SourceProcessingStage.DownloadCompleted;
+                sourceRepo.Update(tracked);
+                await uow.SaveChangesAsync(ct);
+
                 var latestFetch = await sourceRepo.GetLatestFetchAsync(tracked.Id, ct);
                 if (latestFetch is null || string.IsNullOrWhiteSpace(latestFetch.StoragePath) || !storage.Exists(latestFetch.StoragePath))
                 {
-                    throw new InvalidOperationException("Uploaded file not found in storage.");
+                    throw new InvalidOperationException("Yüklenen dosya depolama alanında bulunamadı.");
                 }
 
-                await using var stream = storage.OpenRead(latestFetch.StoragePath);
-                using var ms = new MemoryStream();
-                await stream.CopyToAsync(ms, ct);
-                contentBytes = ms.ToArray();
+                storagePathForRead = latestFetch.StoragePath;
                 contentType = latestFetch.ContentType ?? tracked.ContentType;
                 fetch = latestFetch;
+                isLargeBinaryOnDisk = true;
             }
             else
             {
+                // Hard Preview Guard: NEVER allow a 100-row preview endpoint to be downloaded as a full dataset!
+                if (JsonParser.IsHuggingFacePreviewEndpoint(tracked.Url))
+                {
+                    var hfProvider = scope.ServiceProvider.GetService<Search.HuggingFaceDatasetProvider>();
+                    var upgraded = await UpgradeDatasetUrlAsync(tracked.Url, hfProvider, ct);
+                    if (JsonParser.IsHuggingFacePreviewEndpoint(upgraded))
+                    {
+                        await HandleFetchFailureAsync(
+                            tracked, sourceRepo, jobRepo, uow,
+                            "100 kayıtlık önizleme bağlantısı tam veri seti olarak indirilemez.",
+                            isTransient: false, maxAttempts, effectiveDelayMs, ct);
+                        return;
+                    }
+                    tracked.Url = upgraded;
+                }
+
                 baseUri = new Uri(tracked.Url);
 
-                // Robots.txt check
-                if (options.RespectRobotsTxt)
+                // Robots.txt check (skip for official API/data catalog downloads)
+                var isCatalogDownload = tracked.DiscoveryMethod is DiscoveryMethod.HuggingFace or DiscoveryMethod.GitHub or DiscoveryMethod.Kaggle or DiscoveryMethod.Uci or DiscoveryMethod.Zenodo
+                                        || tracked.CollectionMode == CollectionMode.ReadyDatasets;
+                if (options.RespectRobotsTxt && !isCatalogDownload)
                 {
                     var robots = scope.ServiceProvider.GetRequiredService<IRobotsPolicy>();
                     var allowed = await robots.IsAllowedAsync(baseUri, "DatasetStudio", ct);
@@ -569,84 +629,250 @@ public sealed class ResearchJobRunner
                     }
                 }
 
-                var fetcher = scope.ServiceProvider.GetRequiredService<IWebFetcher>();
-                var fetchResult = await fetcher.FetchAsync(baseUri, new FetchOptions(_config.Value.FetchTimeoutSeconds), ct);
-
-                if (!fetchResult.Success)
+                // Lookup optional checksum from candidate metadata for cache reuse & integrity verification
+                string? expectedChecksum = null;
+                if (tracked.DatasetCandidateId.HasValue)
                 {
-                    await HandleFetchFailureAsync(
-                        tracked, sourceRepo, jobRepo, uow,
-                        fetchResult.Error ?? "Fetch failed",
-                        fetchResult.IsTransient,
-                        maxAttempts,
-                        effectiveDelayMs,
-                        ct);
-                    return;
-                }
-
-                contentBytes = fetchResult.Content;
-                contentType = fetchResult.ContentType;
-                var fetchMethod = FetchMethod.Http;
-
-                // Optional Firecrawl fallback for thin/JS HTML pages
-                if (options.UseFirecrawl && IsLikelyHtml(tracked.Url, contentType, contentBytes))
-                {
-                    var visibleLength = EstimateVisibleTextLength(contentBytes);
-                    if (visibleLength < 200)
+                    var candRepo = scope.ServiceProvider.GetService<IDatasetCandidateRepository>();
+                    var cand = candRepo is not null ? await candRepo.GetByIdAsync(tracked.DatasetCandidateId.Value, ct) : null;
+                    if (cand is not null)
                     {
-                        var scraper = scope.ServiceProvider.GetService<IScrapeProvider>();
-                        if (scraper is not null)
-                        {
-                            var scraped = await scraper.ScrapeAsync(tracked.Url, ownerId, projectId, jobId, ct);
-                            if (scraped.Success && !string.IsNullOrWhiteSpace(scraped.Html))
-                            {
-                                contentBytes = Encoding.UTF8.GetBytes(scraped.Html);
-                                contentType = "text/html; charset=utf-8";
-                                markdownContent = scraped.Markdown;
-                                fetchMethod = FetchMethod.Firecrawl;
-                            }
-                        }
+                        var fMeta = cand.GetFiles().FirstOrDefault(f => string.Equals(f.DownloadUrl, tracked.Url, StringComparison.OrdinalIgnoreCase));
+                        expectedChecksum = fMeta?.Checksum;
                     }
                 }
 
-                var fetchId = Guid.NewGuid();
-                var sha = Convert.ToHexStringLower(SHA256.HashData(contentBytes));
-                using var saveStream = new MemoryStream(contentBytes);
-                var storagePath = await storage.SaveAsync(StorageCategories.Raw, $"{projectId:N}/{fetchId:N}.bin", saveStream, ct);
-
-                fetch = new SourceFetch
+                // Check cache reuse first (never redundantly re-download an identical verified file!)
+                var cached = await sourceRepo.FindVerifiedCachedFetchAsync(projectId, tracked.NormalizedUrl, expectedChecksum, ct);
+                if (cached is not null && !string.IsNullOrWhiteSpace(cached.StoragePath) && storage.Exists(cached.StoragePath))
                 {
-                    Id = fetchId,
-                    SourceId = tracked.Id,
-                    FetchedAt = _clock.UtcNow,
-                    HttpStatus = fetchResult.StatusCode,
-                    ContentType = Truncate(contentType, 255),
-                    ByteSize = contentBytes.LongLength,
-                    Sha256 = sha,
-                    StoragePath = storagePath,
-                    DurationMs = fetchResult.DurationMs,
-                    FetchMethod = fetchMethod,
-                    CreatedAt = _clock.UtcNow
-                };
-                await sourceRepo.AddFetchAsync(fetch, ct);
-                await uow.SaveChangesAsync(ct);
+                    fetch = new SourceFetch
+                    {
+                        Id = Guid.NewGuid(),
+                        SourceId = tracked.Id,
+                        FetchedAt = _clock.UtcNow,
+                        HttpStatus = 200,
+                        ContentType = cached.ContentType,
+                        ByteSize = cached.ByteSize,
+                        BytesDownloaded = cached.ByteSize,
+                        TotalBytes = cached.ByteSize,
+                        Sha256 = cached.Sha256,
+                        ETag = cached.ETag,
+                        StoragePath = cached.StoragePath,
+                        DurationMs = 0,
+                        FetchMethod = FetchMethod.Http,
+                        ReusedCachedFile = true,
+                        CreatedAt = _clock.UtcNow
+                    };
+                    await sourceRepo.AddFetchAsync(fetch, ct);
+                    tracked.ProcessingStage = SourceProcessingStage.DownloadCompleted;
+                    sourceRepo.Update(tracked);
+                    await uow.SaveChangesAsync(ct);
 
-                if (!string.IsNullOrWhiteSpace(fetchResult.FinalUrl) && Uri.TryCreate(fetchResult.FinalUrl, UriKind.Absolute, out var finalUri))
-                    baseUri = finalUri;
+                    storagePathForRead = cached.StoragePath;
+                    contentType = cached.ContentType;
+                    isLargeBinaryOnDisk = true;
+                    await AddEventAsync(jobId, EventLevel.Info,
+                        $"[İndirme tamamlandı] Doğrulanmış yerel dosya yeniden kullanıldı ({cached.ByteSize:N0} byte): {tracked.Url}",
+                        tracked.Url, ct);
+                }
+                else
+                {
+                    // Stage: DownloadStarted
+                    tracked.ProcessingStage = SourceProcessingStage.DownloadStarted;
+                    sourceRepo.Update(tracked);
+                    await uow.SaveChangesAsync(ct);
+                    await AddEventAsync(jobId, EventLevel.Info, $"[İndirme başladı] {tracked.Url}", tracked.Url, ct);
+
+                    var isDirectFileOrDataset = isCatalogDownload || CrawlLinkFilter.IsDirectDataUrl(baseUri) ||
+                                                tracked.DocumentKind is DocumentKind.Parquet or DocumentKind.Csv or DocumentKind.Jsonl or DocumentKind.Json or DocumentKind.Xlsx or DocumentKind.Zip;
+
+                    if (isDirectFileOrDataset)
+                    {
+                        var downloader = scope.ServiceProvider.GetRequiredService<StreamingFileDownloader>();
+                        string? kaggleCred = null;
+                        if (baseUri.Host.EndsWith("kaggle.com", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var credStore = scope.ServiceProvider.GetService<ICredentialStore>();
+                            kaggleCred = credStore is not null ? await credStore.GetKeyAsync(ownerId, ProviderKind.Kaggle, ct) : null;
+                        }
+
+                        var fetchId = Guid.NewGuid();
+                        var lastPctLogged = -1;
+                        var dlResult = await downloader.DownloadToStorageAsync(
+                            new StreamingDownloadRequest(
+                                Uri: baseUri,
+                                ProjectId: projectId,
+                                FetchId: fetchId,
+                                OriginalFileName: tracked.OriginalFileName,
+                                ExpectedSizeBytes: tracked.ExpectedSizeBytes,
+                                ExpectedChecksum: expectedChecksum,
+                                MaxBytes: Math.Max(10L * 1024 * 1024, options.MaxDownloadBytes),
+                                TimeoutSeconds: Math.Max(60, _config.Value.FetchTimeoutSeconds),
+                                KaggleCredential: kaggleCred),
+                            onProgress: async (downloaded, total) =>
+                            {
+                                if (total is > 0)
+                                {
+                                    var pct = (int)(downloaded * 100 / total.Value);
+                                    if (pct >= lastPctLogged + 25 || pct == 100)
+                                    {
+                                        lastPctLogged = pct;
+                                        await AddEventAsync(jobId, EventLevel.Info,
+                                            $"[İndirme] {downloaded / 1024.0 / 1024.0:0.0} MB / {total.Value / 1024.0 / 1024.0:0.0} MB (%{pct})",
+                                            tracked.Url, ct);
+                                    }
+                                }
+                            },
+                            ct: ct);
+
+                        if (!dlResult.Success || string.IsNullOrWhiteSpace(dlResult.StoragePath))
+                        {
+                            await HandleFetchFailureAsync(
+                                tracked, sourceRepo, jobRepo, uow,
+                                dlResult.Error ?? "İndirme başarısız.",
+                                dlResult.IsTransient, maxAttempts, effectiveDelayMs, ct);
+                            return;
+                        }
+
+                        fetch = new SourceFetch
+                        {
+                            Id = fetchId,
+                            SourceId = tracked.Id,
+                            FetchedAt = _clock.UtcNow,
+                            HttpStatus = dlResult.StatusCode,
+                            ContentType = Truncate(dlResult.ContentType, 255),
+                            ByteSize = dlResult.ByteSize,
+                            BytesDownloaded = dlResult.BytesDownloaded,
+                            TotalBytes = dlResult.TotalBytes,
+                            Sha256 = dlResult.Sha256,
+                            ETag = Truncate(dlResult.ETag, 255),
+                            IsPartial = false,
+                            ReusedCachedFile = false,
+                            StoragePath = dlResult.StoragePath,
+                            DurationMs = dlResult.DurationMs,
+                            FetchMethod = FetchMethod.Http,
+                            CreatedAt = _clock.UtcNow
+                        };
+                        await sourceRepo.AddFetchAsync(fetch, ct);
+                        tracked.OriginalFileName ??= Truncate(dlResult.FileName, 500);
+                        tracked.ProcessingStage = SourceProcessingStage.DownloadCompleted;
+                        sourceRepo.Update(tracked);
+                        await uow.SaveChangesAsync(ct);
+
+                        storagePathForRead = dlResult.StoragePath;
+                        contentType = dlResult.ContentType;
+                        isLargeBinaryOnDisk = true;
+
+                        if (!string.IsNullOrWhiteSpace(dlResult.FinalUrl) && Uri.TryCreate(dlResult.FinalUrl, UriKind.Absolute, out var finalUri))
+                            baseUri = finalUri;
+
+                        var resumedNote = dlResult.Resumed ? " (kaldığı yerden devam edildi)" : "";
+                        await AddEventAsync(jobId, EventLevel.Info,
+                            $"[İndirme tamamlandı] {dlResult.ByteSize:N0} byte • SHA256: {dlResult.Sha256?[..12]}...{resumedNote}",
+                            tracked.Url, ct);
+                    }
+                    else
+                    {
+                        var fetcher = scope.ServiceProvider.GetRequiredService<IWebFetcher>();
+                        var fetchResult = await fetcher.FetchAsync(baseUri, new FetchOptions(_config.Value.FetchTimeoutSeconds), ct);
+
+                        if (!fetchResult.Success)
+                        {
+                            await HandleFetchFailureAsync(
+                                tracked, sourceRepo, jobRepo, uow,
+                                fetchResult.Error ?? "Fetch failed",
+                                fetchResult.IsTransient,
+                                maxAttempts,
+                                effectiveDelayMs,
+                                ct);
+                            return;
+                        }
+
+                        contentBytes = fetchResult.Content;
+                        contentType = fetchResult.ContentType;
+                        var fetchMethod = FetchMethod.Http;
+
+                        // Optional Firecrawl fallback for thin/JS HTML pages
+                        if (options.UseFirecrawl && IsLikelyHtml(tracked.Url, contentType, contentBytes))
+                        {
+                            var visibleLength = EstimateVisibleTextLength(contentBytes);
+                            if (visibleLength < 200)
+                            {
+                                var scraper = scope.ServiceProvider.GetService<IScrapeProvider>();
+                                if (scraper is not null)
+                                {
+                                    var scraped = await scraper.ScrapeAsync(tracked.Url, ownerId, projectId, jobId, ct);
+                                    if (scraped.Success && !string.IsNullOrWhiteSpace(scraped.Html))
+                                    {
+                                        contentBytes = Encoding.UTF8.GetBytes(scraped.Html);
+                                        contentType = "text/html; charset=utf-8";
+                                        markdownContent = scraped.Markdown;
+                                        fetchMethod = FetchMethod.Firecrawl;
+                                    }
+                                }
+                            }
+                        }
+
+                        var fetchId = Guid.NewGuid();
+                        var sha = Convert.ToHexStringLower(SHA256.HashData(contentBytes));
+                        using var saveStream = new MemoryStream(contentBytes);
+                        var storagePath = await storage.SaveAsync(StorageCategories.Raw, $"{projectId:N}/{fetchId:N}.bin", saveStream, ct);
+
+                        fetch = new SourceFetch
+                        {
+                            Id = fetchId,
+                            SourceId = tracked.Id,
+                            FetchedAt = _clock.UtcNow,
+                            HttpStatus = fetchResult.StatusCode,
+                            ContentType = Truncate(contentType, 255),
+                            ByteSize = contentBytes.LongLength,
+                            BytesDownloaded = contentBytes.LongLength,
+                            TotalBytes = contentBytes.LongLength,
+                            Sha256 = sha,
+                            StoragePath = storagePath,
+                            DurationMs = fetchResult.DurationMs,
+                            FetchMethod = fetchMethod,
+                            CreatedAt = _clock.UtcNow
+                        };
+                        await sourceRepo.AddFetchAsync(fetch, ct);
+                        tracked.ProcessingStage = SourceProcessingStage.DownloadCompleted;
+                        sourceRepo.Update(tracked);
+                        await uow.SaveChangesAsync(ct);
+
+                        storagePathForRead = storagePath;
+                        if (!string.IsNullOrWhiteSpace(fetchResult.FinalUrl) && Uri.TryCreate(fetchResult.FinalUrl, UriKind.Absolute, out var finalUri))
+                            baseUri = finalUri;
+                    }
+                }
             }
 
-            // Detect document format (always prefer URL/filename extension over page Title!)
+            // Detect document format using header slice from disk (no full RAM copy for big files!)
+            var headerBuf = new byte[4096];
+            int headerLen;
+            if (contentBytes is not null)
+            {
+                headerLen = Math.Min(contentBytes.Length, 4096);
+                Array.Copy(contentBytes, headerBuf, headerLen);
+            }
+            else
+            {
+                await using var hs = storage.OpenRead(storagePathForRead!);
+                headerLen = await hs.ReadAsync(headerBuf.AsMemory(0, 4096), ct);
+            }
+
             var docKind = detector.Detect(
-                tracked.Url,
+                tracked.OriginalFileName ?? tracked.Url,
                 contentType,
-                contentBytes.AsSpan(0, Math.Min(contentBytes.Length, 4096)));
+                headerBuf.AsSpan(0, headerLen));
 
             tracked.ContentType = Truncate(contentType, 255);
             tracked.DocumentKind = docKind;
 
             var isAllowedFormat = tracked.DiscoveryMethod == DiscoveryMethod.Upload
                                   || options.AllowedFormats.Contains(docKind)
-                                  || (docKind == DocumentKind.Text && options.AllowedFormats.Contains(DocumentKind.Html));
+                                  || (docKind == DocumentKind.Text && options.AllowedFormats.Contains(DocumentKind.Html))
+                                  || docKind == DocumentKind.Zip;
 
             if (!isAllowedFormat)
             {
@@ -654,133 +880,156 @@ public sealed class ResearchJobRunner
                 return;
             }
 
-            var parser = parsers.FirstOrDefault(p => p.CanParse(docKind));
-            if (parser is null)
+            // Stage: Parsing
+            tracked.ProcessingStage = SourceProcessingStage.Parsing;
+            sourceRepo.Update(tracked);
+            await uow.SaveChangesAsync(ct);
+            await AddEventAsync(jobId, EventLevel.Info, $"[Veri ayrıştırılıyor] {docKind}", tracked.Url, ct);
+
+            var extractedAll = new List<(ExtractedRecord Record, DataSplit SplitHint)>();
+            var defaultSplit = ParseSplitHint(tracked.SplitHint);
+            long? verifiedSourceRowCount = null;
+            var allLinks = new List<string>();
+            var parsedTitle = (string?)null;
+            var parsedTextLength = 0;
+            var parsedTableCount = 0;
+            var combinedTextForFilter = string.Empty;
+
+            if (docKind == DocumentKind.Zip)
             {
-                await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, $"No parser available for format {docKind}.", ct);
-                return;
-            }
+                var unpacker = scope.ServiceProvider.GetRequiredService<ZipDatasetUnpacker>();
+                await using var zStream = storage.OpenRead(storagePathForRead!);
+                var entries = await unpacker.UnpackAndParseAsync(zStream, options.MaxDownloadBytes, maxRowsPerEntry: null, ct);
 
-            var parsed = parser.Parse(contentBytes, baseUri);
-            if (!string.IsNullOrWhiteSpace(parsed.Title))
-                tracked.Title = Truncate(parsed.Title, 500);
-
-            // Apply text filters for web sources
-            if (tracked.DiscoveryMethod != DiscoveryMethod.Upload)
-            {
-                var combinedText = $"{parsed.Title} {parsed.Text}";
-                if (options.MinTextLength > 0 && parsed.Text.Length < options.MinTextLength && parsed.Tables.Count == 0)
+                foreach (var entry in entries)
                 {
-                    await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, $"Text length ({parsed.Text.Length}) below minimum ({options.MinTextLength}).", ct);
-                    return;
-                }
+                    var currentCols = columnsHolder.Current;
+                    var ctx = new ExtractionContext(ownerId, projectId, jobId, $"{tracked.Url}#{entry.EntryPath}", topic, options, null);
+                    var entryExtracted = await extractor.ExtractAsync(entry.Document, currentCols, ctx, ct);
+                    var entrySplit = ParseSplitHint(entry.SplitHint) ?? defaultSplit;
 
-                if (options.IncludeKeywords.Count > 0 &&
-                    !options.IncludeKeywords.Any(kw => !string.IsNullOrWhiteSpace(kw) &&
-                                                       combinedText.Contains(kw.Trim(), StringComparison.OrdinalIgnoreCase)))
-                {
-                    await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, "Does not match include keywords.", ct);
-                    return;
-                }
-
-                if (options.ExcludeKeywords.Count > 0 &&
-                    options.ExcludeKeywords.Any(kw => !string.IsNullOrWhiteSpace(kw) &&
-                                                      combinedText.Contains(kw.Trim(), StringComparison.OrdinalIgnoreCase)))
-                {
-                    await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, "Matched exclude keyword.", ct);
-                    return;
-                }
-            }
-
-            // Extract records
-            var currentColumns = columnsHolder.Current;
-            var extractionCtx = new ExtractionContext(ownerId, projectId, jobId, tracked.Url, topic, options, markdownContent);
-            var extracted = await extractor.ExtractAsync(parsed, currentColumns, extractionCtx, ct);
-
-            // Auto-schema evolution: merge any newly discovered columns into the project's schema!
-            if (extracted.Count > 0 && (options.AutoSchema || currentColumns.Count == 0))
-            {
-                var discoveredBatch = extracted
-                    .Where(e => e.DiscoveredColumns is { Count: > 0 })
-                    .SelectMany(e => e.DiscoveredColumns!)
-                    .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .ToList();
-
-                if (discoveredBatch.Count > 0)
-                {
-                    await MergeDiscoveredColumnsAsync(projectId, jobId, discoveredBatch, columnsHolder, schemaLock, ct);
-                    currentColumns = columnsHolder.Current;
-                }
-            }
-
-            var insertedCount = 0;
-            if (extracted.Count > 0)
-            {
-                var rawEntities = new List<RawRecord>(extracted.Count);
-                var procEntities = new List<DatasetRecord>(extracted.Count);
-                var coercedList = new List<(RawRecord Raw, Dictionary<string, string?> Values, string Hash)>(extracted.Count);
-                var now = _clock.UtcNow;
-
-                foreach (var item in extracted)
-                {
-                    var rawHash = RecordData.ComputeContentHash(item.Values);
-                    var rawEntity = new RawRecord
+                    if (entryExtracted.Count > 0 && (options.AutoSchema || currentCols.Count == 0))
                     {
-                        ProjectId = projectId,
-                        SourceId = tracked.Id,
-                        SourceFetchId = fetch.Id,
-                        DataJson = RecordData.Serialize(item.Values),
-                        ExtractorKind = item.ExtractorKind,
-                        ContentHash = rawHash,
-                        CreatedAt = now
-                    };
-                    rawEntities.Add(rawEntity);
+                        var disc = entryExtracted.Where(e => e.DiscoveredColumns is { Count: > 0 })
+                            .SelectMany(e => e.DiscoveredColumns!)
+                            .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+                        if (disc.Count > 0)
+                            await MergeDiscoveredColumnsAsync(projectId, jobId, disc, columnsHolder, schemaLock, ct);
+                    }
 
-                    var coerced = currentColumns.Count > 0 ? ValueCoercer.CoerceRecord(item.Values, currentColumns) : new Dictionary<string, string?>(item.Values);
-                    var procHash = RecordData.ComputeContentHash(coerced);
-                    coercedList.Add((rawEntity, coerced, procHash));
+                    foreach (var er in entryExtracted)
+                        extractedAll.Add((er, entrySplit ?? DataSplit.None));
                 }
+                parsedTableCount = entries.Sum(e => e.Document.Tables.Count);
+            }
+            else if (docKind == DocumentKind.Parquet && isLargeBinaryOnDisk)
+            {
+                var pqParser = parsers.OfType<ParquetParser>().FirstOrDefault() ?? new ParquetParser();
+                await using var pqStream = storage.OpenRead(storagePathForRead!);
+                verifiedSourceRowCount = await ParquetParser.GetTotalRowCountAsync(pqStream, ct);
+                pqStream.Position = 0;
+                var parsed = await pqParser.ParseStreamAsync(pqStream, maxRows: null, ct);
+                parsedTableCount = parsed.Tables.Count;
 
-                var candidateHashes = coercedList.Select(x => x.Hash).Distinct().ToList();
-                var existingHashMap = await db.DatasetRecords.AsNoTracking()
-                    .Where(r => r.ProjectId == projectId && candidateHashes.Contains(r.ContentHash) && !r.IsDuplicate)
-                    .GroupBy(r => r.ContentHash)
-                    .Select(g => new { Hash = g.Key, FirstId = g.OrderBy(x => x.CreatedAt).Select(x => x.Id).First() })
-                    .ToDictionaryAsync(x => x.Hash, x => x.FirstId, ct);
-
-                foreach (var (raw, values, hash) in coercedList)
+                var currentCols = columnsHolder.Current;
+                var extractionCtx = new ExtractionContext(ownerId, projectId, jobId, tracked.Url, topic, options, markdownContent);
+                var extracted = await extractor.ExtractAsync(parsed, currentCols, extractionCtx, ct);
+                if (extracted.Count > 0 && (options.AutoSchema || currentCols.Count == 0))
                 {
-                    var isDup = existingHashMap.TryGetValue(hash, out var dupOfId);
-                    var rec = new DatasetRecord
-                    {
-                        ProjectId = projectId,
-                        RawRecordId = raw.Id,
-                        DataJson = RecordData.Serialize(values),
-                        ContentHash = hash,
-                        IsDuplicate = isDup,
-                        DuplicateOfId = isDup ? dupOfId : null,
-                        Split = DataSplit.None,
-                        CreatedAt = now,
-                        UpdatedAt = now
-                    };
-                    procEntities.Add(rec);
-                    if (!isDup)
-                        existingHashMap[hash] = rec.Id;
+                    var disc = extracted.Where(e => e.DiscoveredColumns is { Count: > 0 })
+                        .SelectMany(e => e.DiscoveredColumns!)
+                        .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+                    if (disc.Count > 0)
+                        await MergeDiscoveredColumnsAsync(projectId, jobId, disc, columnsHolder, schemaLock, ct);
+                }
+                foreach (var er in extracted)
+                    extractedAll.Add((er, defaultSplit ?? DataSplit.None));
+            }
+            else
+            {
+                var parser = parsers.FirstOrDefault(p => p.CanParse(docKind));
+                if (parser is null)
+                {
+                    await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, $"No parser available for format {docKind}.", ct);
+                    return;
                 }
 
-                await rawRepo.AddRangeAsync(rawEntities, ct);
-                await recordRepo.AddRangeAsync(procEntities, ct);
-                insertedCount = procEntities.Count;
+                if (contentBytes is null)
+                {
+                    await using var fs = storage.OpenRead(storagePathForRead!);
+                    using var ms = new MemoryStream();
+                    await fs.CopyToAsync(ms, ct);
+                    contentBytes = ms.ToArray();
+                }
+
+                var parsed = parser.Parse(contentBytes, baseUri);
+                parsedTitle = parsed.Title;
+                parsedTextLength = parsed.Text.Length;
+                parsedTableCount = parsed.Tables.Count;
+                allLinks = parsed.Links;
+                combinedTextForFilter = $"{parsed.Title} {parsed.Text}";
+
+                if (!string.IsNullOrWhiteSpace(parsedTitle))
+                    tracked.Title = Truncate(parsedTitle, 500);
+
+                // Apply text filters for web sources
+                if (tracked.DiscoveryMethod != DiscoveryMethod.Upload && tracked.CollectionMode != CollectionMode.ReadyDatasets)
+                {
+                    if (options.MinTextLength > 0 && parsedTextLength < options.MinTextLength && parsedTableCount == 0)
+                    {
+                        await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, $"Text length ({parsedTextLength}) below minimum ({options.MinTextLength}).", ct);
+                        return;
+                    }
+                    if (options.IncludeKeywords.Count > 0 &&
+                        !options.IncludeKeywords.Any(kw => !string.IsNullOrWhiteSpace(kw) &&
+                                                           combinedTextForFilter.Contains(kw.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    {
+                        await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, "Does not match include keywords.", ct);
+                        return;
+                    }
+                    if (options.ExcludeKeywords.Count > 0 &&
+                        options.ExcludeKeywords.Any(kw => !string.IsNullOrWhiteSpace(kw) &&
+                                                          combinedTextForFilter.Contains(kw.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    {
+                        await MarkSkippedAsync(tracked, sourceRepo, jobRepo, uow, "Matched exclude keyword.", ct);
+                        return;
+                    }
+                }
+
+                var currentCols = columnsHolder.Current;
+                var extractionCtx = new ExtractionContext(ownerId, projectId, jobId, tracked.Url, topic, options, markdownContent);
+                var extracted = await extractor.ExtractAsync(parsed, currentCols, extractionCtx, ct);
+                if (extracted.Count > 0 && (options.AutoSchema || currentCols.Count == 0))
+                {
+                    var disc = extracted.Where(e => e.DiscoveredColumns is { Count: > 0 })
+                        .SelectMany(e => e.DiscoveredColumns!)
+                        .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+                    if (disc.Count > 0)
+                        await MergeDiscoveredColumnsAsync(projectId, jobId, disc, columnsHolder, schemaLock, ct);
+                }
+                foreach (var er in extracted)
+                    extractedAll.Add((er, defaultSplit ?? DataSplit.None));
             }
 
-            // Crawl links if allowed
+            // Stage: Parsed
+            tracked.ProcessingStage = SourceProcessingStage.Parsed;
+            sourceRepo.Update(tracked);
+            await uow.SaveChangesAsync(ct);
+            await AddEventAsync(jobId, EventLevel.Info,
+                $"[Veri ayrıştırıldı] {extractedAll.Count:N0} ham kayıt bulundu ({docKind}).", tracked.Url, ct);
+
+            // Crawl links ONLY for WebCollection/Research with MaxDepth > 0 (NEVER for ReadyDatasets!)
             var newLinksAdded = 0;
-            if (jobKind == JobKind.Research && tracked.Depth < options.MaxDepth && parsed.Links.Count > 0 && baseUri is not null)
+            var allowCrawl = jobKind is JobKind.Research or JobKind.WebCollection &&
+                             tracked.CollectionMode != CollectionMode.ReadyDatasets &&
+                             tracked.Depth < options.MaxDepth &&
+                             allLinks.Count > 0 &&
+                             baseUri is not null;
+            if (allowCrawl)
             {
                 newLinksAdded = await EnqueueLinksAsync(
-                    parsed.Links,
-                    baseUri,
+                    allLinks,
+                    baseUri!,
                     tracked,
                     projectId,
                     jobId,
@@ -789,22 +1038,154 @@ public sealed class ResearchJobRunner
                     ct);
             }
 
+            // Stage: NoDataFound — HTTP 200 without data is NOT Completed!
+            if (extractedAll.Count == 0 && newLinksAdded == 0)
+            {
+                tracked.Status = SourceStatus.NoData;
+                tracked.ProcessingStage = SourceProcessingStage.NoDataFound;
+                tracked.LockedBy = null;
+                tracked.LockedUntil = null;
+                tracked.RecordCount = 0;
+                tracked.VerifiedRowCount = 0;
+                tracked.LastError = "Kaynak açıldı ancak yapılandırılmış veri kaydı bulunamadı.";
+                sourceRepo.Update(tracked);
+                await uow.SaveChangesAsync(ct);
+
+                await jobRepo.IncrementCountersAsync(jobId, new JobCounterDelta(Processed: 1), ct);
+                await AddEventAsync(jobId, EventLevel.Warning,
+                    $"[Veri bulunamadı] {tracked.Url} ({docKind}) — 0 kayıt çıkarıldı.", tracked.Url, ct);
+                return;
+            }
+
+            // Stage: Validating + Chunked 1,000-row batch persistence
+            tracked.ProcessingStage = SourceProcessingStage.Validating;
+            sourceRepo.Update(tracked);
+            await uow.SaveChangesAsync(ct);
+
+            var currentColumns = columnsHolder.Current;
+            var insertedCount = 0;
+            var malformedCount = 0;
+
+            if (extractedAll.Count > 0)
+            {
+                const int BatchSize = 1000;
+                var now = _clock.UtcNow;
+
+                // Load existing non-duplicate hashes once for fast O(1) dedupe
+                var existingHashList = await db.DatasetRecords.AsNoTracking()
+                    .Where(r => r.ProjectId == projectId && !r.IsDuplicate)
+                    .Select(r => new { r.ContentHash, r.Id })
+                    .ToListAsync(ct);
+                var existingHashMap = new Dictionary<string, Guid>(existingHashList.Count + extractedAll.Count, StringComparer.Ordinal);
+                foreach (var x in existingHashList)
+                    existingHashMap.TryAdd(x.ContentHash, x.Id);
+
+                for (var offset = 0; offset < extractedAll.Count; offset += BatchSize)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var count = Math.Min(BatchSize, extractedAll.Count - offset);
+                    var rawBatch = new List<RawRecord>(count);
+                    var procBatch = new List<DatasetRecord>(count);
+
+                    for (var i = offset; i < offset + count; i++)
+                    {
+                        var (item, rowSplit) = extractedAll[i];
+                        if (DataQualityValidator.IsMalformedRow(item.Values))
+                        {
+                            malformedCount++;
+                            continue;
+                        }
+
+                        var rawHash = RecordData.ComputeContentHash(item.Values);
+                        var rawEntity = new RawRecord
+                        {
+                            ProjectId = projectId,
+                            SourceId = tracked.Id,
+                            SourceFetchId = fetch.Id,
+                            DataJson = RecordData.Serialize(item.Values),
+                            ExtractorKind = item.ExtractorKind,
+                            ContentHash = rawHash,
+                            CreatedAt = now
+                        };
+                        rawBatch.Add(rawEntity);
+
+                        var (normalizedValues, _, _) = DataQualityValidator.NormalizeAndAudit(item.Values, currentColumns);
+                        var procHash = RecordData.ComputeContentHash(normalizedValues);
+                        var isDup = existingHashMap.TryGetValue(procHash, out var dupOfId);
+
+                        var procEntity = new DatasetRecord
+                        {
+                            ProjectId = projectId,
+                            RawRecordId = rawEntity.Id,
+                            DataJson = RecordData.Serialize(normalizedValues),
+                            ContentHash = procHash,
+                            IsDuplicate = isDup,
+                            DuplicateOfId = isDup ? dupOfId : null,
+                            Split = rowSplit,
+                            CreatedAt = now,
+                            UpdatedAt = now
+                        };
+                        procBatch.Add(procEntity);
+
+                        if (!isDup)
+                            existingHashMap[procHash] = procEntity.Id;
+                    }
+
+                    if (rawBatch.Count > 0)
+                    {
+                        db.RawRecords.AddRange(rawBatch);
+                        db.DatasetRecords.AddRange(procBatch);
+                        await db.SaveChangesAsync(ct);
+                        insertedCount += procBatch.Count;
+                        await jobRepo.IncrementCountersAsync(jobId, new JobCounterDelta(Records: procBatch.Count), ct);
+
+                        // Detach tracked entities to keep memory flat on 50k–500k row datasets
+                        foreach (var e in rawBatch) db.Entry(e).State = EntityState.Detached;
+                        foreach (var e in procBatch) db.Entry(e).State = EntityState.Detached;
+                    }
+                }
+            }
+
+            // Stage: Completed
             tracked.Status = SourceStatus.Done;
+            tracked.ProcessingStage = SourceProcessingStage.Completed;
             tracked.LockedBy = null;
             tracked.LockedUntil = null;
             tracked.LastError = null;
             tracked.RecordCount = insertedCount;
+            tracked.VerifiedRowCount = verifiedSourceRowCount.HasValue && verifiedSourceRowCount.Value > int.MaxValue
+                ? insertedCount
+                : insertedCount;
+            tracked.MalformedRowCount = malformedCount;
             sourceRepo.Update(tracked);
             await uow.SaveChangesAsync(ct);
+
+            if (tracked.DatasetCandidateId.HasValue)
+            {
+                var candRepo = scope.ServiceProvider.GetService<IDatasetCandidateRepository>();
+                var cand = candRepo is not null ? await candRepo.GetByIdAsync(tracked.DatasetCandidateId.Value, ct) : null;
+                if (cand is not null)
+                {
+                    cand.ReviewStatus = CandidateReviewStatus.Completed;
+                    cand.ProcessingStage = SourceProcessingStage.Completed;
+                    cand.ImportedRecordCount += insertedCount;
+                    cand.VerifiedRowCount = (cand.VerifiedRowCount ?? 0) + insertedCount;
+                    cand.LastError = null;
+                    cand.UpdatedAt = _clock.UtcNow;
+                    candRepo!.Update(cand);
+                    await uow.SaveChangesAsync(ct);
+                }
+            }
 
             await jobRepo.IncrementCountersAsync(jobId, new JobCounterDelta(
                 Discovered: newLinksAdded,
                 Processed: 1,
-                Succeeded: 1,
-                Records: insertedCount), ct);
+                Succeeded: 1), ct);
 
+            var verifyNote = verifiedSourceRowCount.HasValue ? $" (dosya satır: {verifiedSourceRowCount.Value:N0})" : "";
+            var malNote = malformedCount > 0 ? $", hatalı elenen: {malformedCount}" : "";
             await AddEventAsync(jobId, EventLevel.Success,
-                $"Processed {tracked.Url} ({docKind}) — {insertedCount} record(s).",
+                $"[Tamamlandı] {tracked.Url} ({docKind}) — {insertedCount:N0} doğrulanmış kayıt{verifyNote}{malNote}.",
                 tracked.Url, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -851,6 +1232,12 @@ public sealed class ResearchJobRunner
 
             var abs = normalizer.ResolveAbsolute(baseUri, rawLink);
             if (string.IsNullOrWhiteSpace(abs) || !normalizer.TryNormalize(abs, out var normalized, out var domain))
+                continue;
+
+            if (!Uri.TryCreate(abs, UriKind.Absolute, out var candUri))
+                continue;
+
+            if (!CrawlLinkFilter.ShouldFollow(baseUri, candUri, options))
                 continue;
 
             if (options.SameDomainOnly && !string.Equals(domain, parent.Domain, StringComparison.OrdinalIgnoreCase))
@@ -943,12 +1330,13 @@ public sealed class ResearchJobRunner
         else
         {
             source.Status = SourceStatus.Failed;
+            source.ProcessingStage = SourceProcessingStage.Failed;
             source.NextAttemptAt = null;
             sourceRepo.Update(source);
             await uow.SaveChangesAsync(ct);
 
             await jobRepo.IncrementCountersAsync(source.JobId, new JobCounterDelta(Processed: 1, Failed: 1), ct);
-            await AddEventAsync(source.JobId, EventLevel.Error, $"Failed: {error}", source.Url, ct);
+            await AddEventAsync(source.JobId, EventLevel.Error, $"[Başarısız] {error}", source.Url, ct);
         }
     }
 
@@ -1246,6 +1634,29 @@ public sealed class ResearchJobRunner
         }
 
         return url;
+    }
+
+    private static string? LookupSplitHint(Dictionary<string, string>? map, params string[] keys)
+    {
+        if (map is null || map.Count == 0) return null;
+        foreach (var k in keys)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && map.TryGetValue(k, out var val) && !string.IsNullOrWhiteSpace(val))
+                return val.Trim().ToLowerInvariant();
+        }
+        return null;
+    }
+
+    private static DataSplit? ParseSplitHint(string? hint)
+    {
+        if (string.IsNullOrWhiteSpace(hint)) return null;
+        return hint.Trim().ToLowerInvariant() switch
+        {
+            "train" or "training" => DataSplit.Train,
+            "val" or "valid" or "validation" or "dev" => DataSplit.Validation,
+            "test" or "testing" or "eval" => DataSplit.Test,
+            _ => null
+        };
     }
 
     private sealed class StopState

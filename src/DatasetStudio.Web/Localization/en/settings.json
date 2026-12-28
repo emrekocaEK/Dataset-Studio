@@ -9,6 +9,8 @@
   "settings.integrations.tavily.desc": "AI-native web search discovery to locate relevant, high-signal data sources automatically.",
   "settings.integrations.firecrawl.name": "Firecrawl",
   "settings.integrations.firecrawl.desc": "JavaScript-rendered scraping and clean markdown extraction for modern dynamic websites.",
+  "settings.integrations.kaggle.name": "Kaggle Datasets",
+  "settings.integrations.kaggle.desc": "Official Kaggle API for full dataset search and download (enter 'username:key', kaggle.json, or KGAT_ token).",
   "settings.status.connected": "Connected",
   "settings.status.envFallback": "Env Fallback",
   "settings.status.notConfigured": "Not Configured",

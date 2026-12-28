@@ -15,7 +15,13 @@ public sealed class DocumentTypeDetector : IDocumentTypeDetector
                 return DocumentKind.Pdf;
 
             if (headerBytes[0] == 0x50 && headerBytes[1] == 0x4B && headerBytes[2] == 0x03 && headerBytes[3] == 0x04)
+            {
+                var pkExt = ExtractExtension(urlOrFileName);
+                var pkMime = NormalizeMime(contentType);
+                if (pkExt == ".zip" || pkMime is "application/zip" or "application/x-zip-compressed")
+                    return DocumentKind.Zip;
                 return DocumentKind.Xlsx;
+            }
 
             if (headerBytes[0] == 0x50 && headerBytes[1] == 0x41 && headerBytes[2] == 0x52 && headerBytes[3] == 0x31)
                 return DocumentKind.Parquet;
@@ -31,6 +37,9 @@ public sealed class DocumentTypeDetector : IDocumentTypeDetector
             {
                 case "application/pdf":
                     return DocumentKind.Pdf;
+                case "application/zip":
+                case "application/x-zip-compressed":
+                    return DocumentKind.Zip;
                 case "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
                     return DocumentKind.Xlsx;
                 case "application/vnd.apache.parquet":
@@ -77,6 +86,8 @@ public sealed class DocumentTypeDetector : IDocumentTypeDetector
                     return DocumentKind.Json;
                 case ".xlsx":
                     return DocumentKind.Xlsx;
+                case ".zip":
+                    return DocumentKind.Zip;
                 case ".parquet":
                     return DocumentKind.Parquet;
                 case ".pdf":

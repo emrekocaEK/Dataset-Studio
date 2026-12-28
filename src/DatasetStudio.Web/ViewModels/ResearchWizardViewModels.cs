@@ -58,7 +58,8 @@ public sealed class ResearchWizardViewModel
         DocumentKind.Jsonl,
         DocumentKind.Xlsx,
         DocumentKind.Pdf,
-        DocumentKind.Parquet
+        DocumentKind.Parquet,
+        DocumentKind.Zip
     ];
 
     public bool UseAiExtraction { get; set; } = true;
