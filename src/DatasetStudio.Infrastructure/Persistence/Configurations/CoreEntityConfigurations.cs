@@ -53,7 +53,7 @@ public sealed class ResearchJobConfiguration : IEntityTypeConfiguration<Research
         b.HasIndex(x => x.CreatedAt);
 
         b.HasOne(x => x.Project).WithMany(p => p.ResearchJobs).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
-        b.HasOne(x => x.Schema).WithMany().HasForeignKey(x => x.SchemaId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne(x => x.Schema).WithMany().HasForeignKey(x => x.SchemaId).IsRequired(false).OnDelete(DeleteBehavior.SetNull);
     }
 }
 
@@ -94,6 +94,8 @@ public sealed class SourceConfiguration : IEntityTypeConfiguration<Source>
         b.Property(x => x.MalformedRowCount).HasDefaultValue(0);
         b.Property(x => x.License).HasMaxLength(128);
         b.Property(x => x.OriginalFileName).HasMaxLength(500);
+        b.Property(x => x.ColumnsJson).HasColumnType("jsonb").IsRequired().HasDefaultValueSql("'[]'::jsonb");
+        b.Property(x => x.SuitabilityJson).HasColumnType("jsonb").IsRequired().HasDefaultValueSql("'{}'::jsonb");
 
         b.HasIndex(x => new { x.JobId, x.NormalizedUrl }).IsUnique();
         b.HasIndex(x => new { x.JobId, x.Status, x.NextAttemptAt });

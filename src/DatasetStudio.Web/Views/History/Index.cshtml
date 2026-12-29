@@ -27,7 +27,7 @@
         days = Model.ApiDays
     }) ?? "#";
 
-    var providers = new[] { ProviderKind.Gemini, ProviderKind.Tavily, ProviderKind.Firecrawl };
+    var providers = new[] { ProviderKind.Gemini, ProviderKind.Tavily, ProviderKind.Firecrawl, ProviderKind.Kaggle };
     var summaryMap = Model.ApiSummary.ToDictionary(s => s.Provider);
 }
 
@@ -329,10 +329,11 @@ else
                 {
                     ProviderKind.Gemini => ("bi-stars", "linear-gradient(135deg,#3b82f6,#8b5cf6)", "Gemini AI"),
                     ProviderKind.Tavily => ("bi-search", "linear-gradient(135deg,#06b6d4,#2563eb)", "Tavily Search"),
+                    ProviderKind.Kaggle => ("bi-database", "linear-gradient(135deg,#0ea5e9,#0284c7)", "Kaggle"),
                     _ => ("bi-fire", "linear-gradient(135deg,#f59e0b,#ef4444)", "Firecrawl")
                 };
 
-                <div class="col-12 col-md-4">
+                <div class="col-12 col-sm-6 col-xl-3">
                     <div class="ds-card h-100">
                         <div class="d-flex align-items-center justify-content-between mb-3">
                             <div class="d-flex align-items-center gap-2">
@@ -351,7 +352,7 @@ else
                             <div class="col-6">
                                 <div class="text-muted">@L["history.api.successRate"]</div>
                                 <div class="fw-bold @(calls == 0 ? "text-muted" : rate >= 95 ? "text-success" : rate >= 80 ? "text-warning" : "text-danger")">
-                                    @(calls == 0 ? "—" : $"{rate:0.1}%")
+                                    @(calls == 0 ? "—" : $"{Math.Clamp(rate, 0.0, 100.0).ToString("0.0", CultureInfo.CurrentCulture)}%")
                                 </div>
                             </div>
                             <div class="col-6">
@@ -398,6 +399,7 @@ else
                                 {
                                     ProviderKind.Gemini => "ds-badge-purple",
                                     ProviderKind.Tavily => "ds-badge-cyan",
+                                    ProviderKind.Kaggle => "ds-badge-blue",
                                     _ => "ds-badge-amber"
                                 };
                                 <tr>

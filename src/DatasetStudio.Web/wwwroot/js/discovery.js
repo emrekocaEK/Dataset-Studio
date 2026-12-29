@@ -200,7 +200,7 @@
               <i class="bi bi-eye"></i> <span>${escapeHtml(i18n.previewBtn || 'Önizleme (100 Kayıt)')}</span>
             </button>
             <button type="button" class="ds-btn-gradient py-1 px-3 small" data-act="download-full">
-              <i class="bi bi-download"></i> <span>${escapeHtml(i18n.downloadFullBtn || 'Tam Veri Setini İndir')}</span>
+              <i class="bi bi-plus-circle"></i> <span>Projeye Veri Seti Ekle</span>
             </button>
             ${fileList.length > 0 ? `
               <button type="button" class="ds-btn-soft py-1 px-3 small" data-act="select-files">
@@ -223,13 +223,13 @@
         `;
 
         card.querySelector('[data-act="preview"]')?.addEventListener('click', () => openPreview(c));
-        card.querySelector('[data-act="download-full"]')?.addEventListener('click', () => triggerDownload({
+        card.querySelector('[data-act="download-full"]')?.addEventListener('click', (e) => triggerDownload({
           candidateId: c.id,
           projectId: catalogProject?.value || null,
           createNewProject: !(catalogProject?.value),
           downloadMode: 'FullDataset',
           confirmLargeDownload: false
-        }));
+        }, e.currentTarget));
         card.querySelector('[data-act="select-files"]')?.addEventListener('click', () => openFileSelector(c));
         card.querySelector('[data-act="approve"]')?.addEventListener('click', () => reviewCandidate(c.id, 'Approved'));
         card.querySelector('[data-act="reject"]')?.addEventListener('click', () => reviewCandidate(c.id, 'Rejected'));
@@ -354,7 +354,7 @@
       });
     });
 
-    async function triggerDownload(payload) {
+    async function triggerDownload(payload, sourceBtn) {
       try {
         const res = await window.DS.fetchJson('/Discovery/DownloadCandidate', {
           method: 'POST',
@@ -363,6 +363,15 @@
         const r = res.result;
         if (!r) return;
 
+        if (r.alreadyAdded) {
+          window.DS.toast(r.message || 'Bu veri seti seçili projeye zaten eklenmiştir.', 'warning');
+          if (sourceBtn) {
+            sourceBtn.classList.remove('ds-btn-gradient');
+            sourceBtn.classList.add('ds-btn-soft', 'text-success');
+            sourceBtn.innerHTML = `<i class="bi bi-check2-circle"></i> <span>Zaten Eklendi</span>`;
+          }
+          return;
+        }
         if (r.requiresProviderAuth) {
           window.DS.toast(r.message || 'API anahtarı gerekli. Ayarlar sayfasına gidin.', 'warning');
           return;
@@ -551,12 +560,55 @@
               </div>
             </div>
             <div class="small text-muted mb-1">${escapeHtml(hit.snippet || '')}</div>
-            <div class="small font-monospace text-truncate" style="color:var(--ds-blue);">
-              <a href="${escapeHtml(hit.url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">
-                ${escapeHtml(hit.url)} <i class="bi bi-box-arrow-up-right ms-1" style="font-size:0.7rem;"></i>
-              </a>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+              <div class="small font-monospace text-truncate" style="color:var(--ds-blue);max-width:70%;">
+                <a href="${escapeHtml(hit.url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();">
+                  ${escapeHtml(hit.url)} <i class="bi bi-box-arrow-up-right ms-1" style="font-size:0.7rem;"></i>
+                </a>
+              </div>
+              <button type="button" class="ds-btn-soft py-1 px-2 small flex-shrink-0" data-hit-add>
+                <i class="bi bi-plus-circle"></i> <span>Projeye Ekle</span>
+              </button>
             </div>
           </div>`;
+
+        const addHitBtn = item.querySelector('[data-hit-add]');
+        addHitBtn?.addEventListener('click', async ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const targetProjId = contextSelect?.value;
+          if (!targetProjId) {
+            selectedUrls.clear();
+            selectedUrls.add(hit.url);
+            updateSelectionUi();
+            if (addModalEl) new window.bootstrap.Modal(addModalEl).show();
+            return;
+          }
+          addHitBtn.disabled = true;
+          try {
+            const res = await window.DS.fetchJson('/Discovery/AddToProject', {
+              method: 'POST',
+              body: {
+                projectId: targetProjId,
+                urls: [hit.url],
+                topic: topicInput?.value || '',
+                jobName: `Web: ${(hit.title || hit.url).slice(0, 60)}`
+              }
+            });
+            if (res.alreadyAdded) {
+              window.DS.toast(res.message || 'Bu veri seti bu projeye zaten eklenmiştir.', 'warning');
+              addHitBtn.classList.add('text-success');
+              addHitBtn.innerHTML = `<i class="bi bi-check2-circle"></i> <span>Zaten Eklendi</span>`;
+            } else {
+              window.DS.toast(res.message || 'Projeye eklendi.', 'success');
+              addHitBtn.classList.add('text-success');
+              addHitBtn.innerHTML = `<i class="bi bi-check2-circle"></i> <span>Eklendi</span>`;
+            }
+          } catch (err) {
+            window.DS.toast(err.message || 'Projeye eklenemedi.', 'danger');
+            addHitBtn.disabled = false;
+          }
+        });
 
         const cb = item.querySelector('input[type="checkbox"]');
         cb.addEventListener('change', () => {
@@ -667,6 +719,12 @@
           method: 'POST',
           body: { projectId, jobName: addJobNameInput?.value || '', topic: topicInput?.value || '', urls: Array.from(selectedUrls) }
         });
+        if (res.alreadyAdded) {
+          window.bootstrap.Modal.getInstance(addModalEl)?.hide();
+          window.DS.toast(res.message || 'Seçilen veri seti bu projeye zaten eklenmiştir.', 'warning');
+          addConfirmBtn.disabled = false;
+          return;
+        }
         window.location.href = res.redirectUrl || `/ResearchJobs/Details/${res.jobId}`;
       } catch (err) {
         window.DS.toast(err.message || i18n.searchError || 'Failed to create job.', 'danger');

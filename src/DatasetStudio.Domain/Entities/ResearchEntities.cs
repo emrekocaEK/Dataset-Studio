@@ -6,7 +6,7 @@ namespace DatasetStudio.Domain.Entities;
 public class ResearchJob : BaseEntity
 {
     public Guid ProjectId { get; set; }
-    public Guid SchemaId { get; set; }
+    public Guid? SchemaId { get; set; }
     public string Name { get; set; } = string.Empty;
     public string? Topic { get; set; }
     public JobKind Kind { get; set; } = JobKind.Research;
@@ -81,11 +81,32 @@ public class Source : BaseEntity
     public int MalformedRowCount { get; set; }
     public string? License { get; set; }
     public string? OriginalFileName { get; set; }
+    public string ColumnsJson { get; set; } = "[]";
+    public string SuitabilityJson { get; set; } = "{}";
 
     public Project? Project { get; set; }
     public ResearchJob? Job { get; set; }
     public DatasetCandidate? DatasetCandidate { get; set; }
     public ICollection<SourceFetch> Fetches { get; set; } = [];
+
+    public List<ColumnDefinition> GetColumns()
+    {
+        if (string.IsNullOrWhiteSpace(ColumnsJson))
+            return [];
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<List<ColumnDefinition>>(ColumnsJson, ResearchOptions.JsonOptions) ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    public void SetColumns(IReadOnlyList<ColumnDefinition> columns)
+    {
+        ColumnsJson = System.Text.Json.JsonSerializer.Serialize(columns ?? [], ResearchOptions.JsonOptions);
+    }
 }
 
 public class SourceFetch : BaseEntity

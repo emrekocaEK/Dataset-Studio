@@ -26,6 +26,9 @@ public sealed class RawRecordRepository : IRawRecordRepository
 
     public Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default)
         => _db.RawRecords.Where(r => r.ProjectId == projectId).ExecuteDeleteAsync(ct);
+
+    public Task<int> DeleteBySourceAsync(Guid projectId, Guid sourceId, CancellationToken ct = default)
+        => _db.RawRecords.Where(r => r.ProjectId == projectId && r.SourceId == sourceId).ExecuteDeleteAsync(ct);
 }
 
 public sealed class DatasetRecordRepository : IDatasetRecordRepository
@@ -60,6 +63,13 @@ public sealed class DatasetRecordRepository : IDatasetRecordRepository
         var where = new StringBuilder("""WHERE "ProjectId" = @p0""");
         var parameters = new List<object> { new NpgsqlParameter("p0", query.ProjectId) };
         var pIndex = 1;
+
+        if (query.SourceId.HasValue)
+        {
+            where.Append($" AND \"SourceId\" = @p{pIndex}");
+            parameters.Add(new NpgsqlParameter($"p{pIndex}", query.SourceId.Value));
+            pIndex++;
+        }
 
         if (query.Split.HasValue)
         {
@@ -149,6 +159,48 @@ public sealed class DatasetRecordRepository : IDatasetRecordRepository
         if (split.HasValue)
             q = q.Where(r => r.Split == split.Value);
         return await q.OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<DatasetRecord>> ListBatchAfterAsync(
+        Guid projectId,
+        Guid? sourceId,
+        DataSplit? split,
+        DateTimeOffset? afterCreatedAt,
+        Guid? afterId,
+        int batchSize,
+        CancellationToken ct = default)
+    {
+        var q = _db.DatasetRecords.AsNoTracking().Where(r => r.ProjectId == projectId);
+        if (sourceId.HasValue)
+            q = q.Where(r => r.SourceId == sourceId.Value);
+        if (split.HasValue)
+            q = q.Where(r => r.Split == split.Value);
+        if (afterCreatedAt.HasValue && afterId.HasValue)
+        {
+            var ac = afterCreatedAt.Value;
+            var aid = afterId.Value;
+            q = q.Where(r => r.CreatedAt > ac || (r.CreatedAt == ac && r.Id.CompareTo(aid) > 0));
+        }
+
+        return await q
+            .OrderBy(r => r.CreatedAt)
+            .ThenBy(r => r.Id)
+            .Take(Math.Clamp(batchSize, 1, 10_000))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<DatasetRecord>> ListBySourceAsync(
+        Guid projectId,
+        Guid sourceId,
+        int maxRows = 50_000,
+        CancellationToken ct = default)
+    {
+        return await _db.DatasetRecords.AsNoTracking()
+            .Where(r => r.ProjectId == projectId && r.SourceId == sourceId)
+            .OrderBy(r => r.CreatedAt)
+            .ThenBy(r => r.Id)
+            .Take(Math.Clamp(maxRows, 1, 100_000))
+            .ToListAsync(ct);
     }
 
     public IAsyncEnumerable<DatasetRecord> StreamByProjectAsync(
@@ -255,6 +307,9 @@ public sealed class DatasetRecordRepository : IDatasetRecordRepository
 
     public Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default)
         => _db.DatasetRecords.Where(r => r.ProjectId == projectId).ExecuteDeleteAsync(ct);
+
+    public Task<int> DeleteBySourceAsync(Guid projectId, Guid sourceId, CancellationToken ct = default)
+        => _db.DatasetRecords.Where(r => r.ProjectId == projectId && r.SourceId == sourceId).ExecuteDeleteAsync(ct);
 
     public async Task<int> DropJsonKeyAsync(Guid projectId, string column, CancellationToken ct = default)
     {

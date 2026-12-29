@@ -77,12 +77,12 @@ public sealed class ResearchJobRunner
                 }
 
                 var project = job.Project ?? await projects.GetByIdAsync(job.ProjectId, jobCts.Token);
-                var schema = await schemas.GetByIdAsync(job.SchemaId, jobCts.Token)
+                var schema = (job.SchemaId.HasValue ? await schemas.GetByIdAsync(job.SchemaId.Value, jobCts.Token) : null)
                              ?? await schemas.GetLatestAsync(job.ProjectId, jobCts.Token);
 
                 ownerId = job.CreatedById;
                 projectId = job.ProjectId;
-                schemaId = job.SchemaId;
+                schemaId = job.SchemaId ?? Guid.Empty;
                 jobKind = job.Kind;
                 topic = job.Topic;
                 isSeeded = job.IsSeeded;
@@ -159,6 +159,22 @@ public sealed class ResearchJobRunner
                 }
 
                 // Zero-record failure rule: a research job that discovered 0 sources or extracted 0 records is FAILED, never Completed.
+                if (stopReason is "DatasetLimitReached" or "DurationLimit")
+                {
+                    using var skipScope = _scopeFactory.CreateScope();
+                    var skipDb = skipScope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var skipReason = stopReason == "DatasetLimitReached"
+                        ? "Hedef veri seti sayısına ulaşıldı."
+                        : "Araştırma süre limitine ulaşıldı.";
+                    await skipDb.Sources
+                        .Where(s => s.JobId == jobId && s.Status == SourceStatus.Pending)
+                        .ExecuteUpdateAsync(u => u
+                            .SetProperty(x => x.Status, SourceStatus.Skipped)
+                            .SetProperty(x => x.LastError, skipReason)
+                            .SetProperty(x => x.LockedBy, (string?)null)
+                            .SetProperty(x => x.LockedUntil, (DateTimeOffset?)null), CancellationToken.None);
+                }
+
                 if (finalStatus == ResearchJobStatus.Completed)
                 {
                     using var verifyScope = _scopeFactory.CreateScope();
@@ -346,7 +362,9 @@ public sealed class ResearchJobRunner
             }
             else
             {
-                var maxDiscover = Math.Max(1, Math.Min(30, options.MaxSources - addedCount));
+                var maxDiscover = options.TargetDatasetCount > 0 && addedCount == 0
+                    ? Math.Clamp(options.TargetDatasetCount * 3, 6, Math.Max(10, Math.Min(50, options.MaxSources)))
+                    : Math.Max(1, Math.Min(30, options.MaxSources - addedCount));
                 var result = await discovery.DiscoverAsync(topic, columns, maxDiscover, new SearchContext(ownerId, projectId, jobId), ct);
 
                 foreach (var warning in result.Warnings)
@@ -361,7 +379,7 @@ public sealed class ResearchJobRunner
 
                 foreach (var hit in result.Hits)
                 {
-                    if (addedCount >= options.MaxSources)
+                    if (addedCount >= Math.Max(options.MaxSources, options.TargetDatasetCount * 3))
                         break;
 
                     if (!normalizer.TryNormalize(hit.Url, out var normalized, out var domain))
@@ -374,6 +392,12 @@ public sealed class ResearchJobRunner
                         _ => DiscoveryMethod.GeminiSearch
                     };
 
+                    var isPlatformCatalog = method is DiscoveryMethod.HuggingFace or DiscoveryMethod.GitHub or DiscoveryMethod.Kaggle or DiscoveryMethod.Uci or DiscoveryMethod.Zenodo;
+                    if (isPlatformCatalog && !options.IncludeDatasetPlatforms)
+                        continue;
+                    if (!isPlatformCatalog && !options.IncludeWebSearch)
+                        continue;
+
                     var src = new Source
                     {
                         ProjectId = projectId,
@@ -385,7 +409,7 @@ public sealed class ResearchJobRunner
                         Depth = 0,
                         Status = SourceStatus.Pending,
                         ProcessingStage = SourceProcessingStage.Discovered,
-                        CollectionMode = method is DiscoveryMethod.HuggingFace or DiscoveryMethod.GitHub or DiscoveryMethod.Kaggle or DiscoveryMethod.Uci or DiscoveryMethod.Zenodo
+                        CollectionMode = isPlatformCatalog
                             ? CollectionMode.ReadyDatasets
                             : CollectionMode.WebCollection,
                         DownloadMode = DatasetDownloadMode.FullDataset,
@@ -466,7 +490,14 @@ public sealed class ResearchJobRunner
                     stopFlag.TrySet(ResearchJobStatus.Stopped, "UserStopped");
                     return;
                 }
-                if (options.DurationMinutes is > 0 && job.ElapsedSeconds >= options.DurationMinutes.Value * 60L)
+                if (options.TargetDatasetCount > 0 && job.SucceededCount >= options.TargetDatasetCount)
+                {
+                    stopFlag.TrySet(ResearchJobStatus.Completed, "DatasetLimitReached");
+                    return;
+                }
+                var wallElapsed = job.StartedAt.HasValue ? (_clock.UtcNow - job.StartedAt.Value).TotalSeconds : 0.0;
+                if (options.DurationMinutes is > 0 &&
+                    (job.ElapsedSeconds >= options.DurationMinutes.Value * 60L || wallElapsed >= options.DurationMinutes.Value * 60.0))
                 {
                     stopFlag.TrySet(ResearchJobStatus.Completed, "DurationLimit");
                     return;
@@ -699,6 +730,7 @@ public sealed class ResearchJobRunner
 
                         var fetchId = Guid.NewGuid();
                         var lastPctLogged = -1;
+                        var dlTimeout = Math.Max(_config.Value.DownloadTimeoutSeconds, _config.Value.FetchTimeoutSeconds);
                         var dlResult = await downloader.DownloadToStorageAsync(
                             new StreamingDownloadRequest(
                                 Uri: baseUri,
@@ -708,20 +740,31 @@ public sealed class ResearchJobRunner
                                 ExpectedSizeBytes: tracked.ExpectedSizeBytes,
                                 ExpectedChecksum: expectedChecksum,
                                 MaxBytes: Math.Max(10L * 1024 * 1024, options.MaxDownloadBytes),
-                                TimeoutSeconds: Math.Max(60, _config.Value.FetchTimeoutSeconds),
-                                KaggleCredential: kaggleCred),
+                                TimeoutSeconds: Math.Max(60, dlTimeout),
+                                KaggleCredential: kaggleCred,
+                                SourceId: tracked.Id,
+                                ReadIdleTimeoutSeconds: Math.Max(15, _config.Value.DownloadReadIdleTimeoutSeconds),
+                                MaxRetries: Math.Max(1, Math.Min(options.MaxRetries, _config.Value.DownloadMaxRetries)),
+                                BaseRetryDelayMs: Math.Max(100, _config.Value.DownloadRetryBaseDelayMs)),
                             onProgress: async (downloaded, total) =>
                             {
                                 if (total is > 0)
                                 {
-                                    var pct = (int)(downloaded * 100 / total.Value);
+                                    var pct = (int)Math.Clamp(downloaded * 100.0 / total.Value, 0, 100);
                                     if (pct >= lastPctLogged + 25 || pct == 100)
                                     {
                                         lastPctLogged = pct;
                                         await AddEventAsync(jobId, EventLevel.Info,
-                                            $"[İndirme] {downloaded / 1024.0 / 1024.0:0.0} MB / {total.Value / 1024.0 / 1024.0:0.0} MB (%{pct})",
+                                            $"[İndirme] {downloaded / 1024.0 / 1024.0:0.00} MB / {total.Value / 1024.0 / 1024.0:0.00} MB (%{pct})",
                                             tracked.Url, ct);
                                     }
+                                }
+                                else if (downloaded >= (lastPctLogged + 1) * 5L * 1024 * 1024)
+                                {
+                                    lastPctLogged = (int)(downloaded / (5L * 1024 * 1024));
+                                    await AddEventAsync(jobId, EventLevel.Info,
+                                        $"[İndirme] {downloaded / 1024.0 / 1024.0:0.00} MB indirildi...",
+                                        tracked.Url, ct);
                                 }
                             },
                             ct: ct);
@@ -887,6 +930,22 @@ public sealed class ResearchJobRunner
             await AddEventAsync(jobId, EventLevel.Info, $"[Veri ayrıştırılıyor] {docKind}", tracked.Url, ct);
 
             var extractedAll = new List<(ExtractedRecord Record, DataSplit SplitHint)>();
+            var sourceDiscoveredColumns = new List<ColumnDefinition>();
+            var sourceColumnNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void CollectSourceCols(IReadOnlyList<ExtractedRecord> batch)
+            {
+                foreach (var c in batch.Where(e => e.DiscoveredColumns is { Count: > 0 }).SelectMany(e => e.DiscoveredColumns!))
+                {
+                    if (sourceDiscoveredColumns.Count < 100 && sourceColumnNames.Add(c.Name))
+                        sourceDiscoveredColumns.Add(c);
+                }
+            }
+            // In AutoSchema mode, extract each structured dataset's own native schema without forcing previous datasets' columns;
+            // for HTML/PDF/Text pages keep existing project columns when available so structured card/JSON-LD extraction works!
+            var isTabularDatasetKind = docKind is DocumentKind.Csv or DocumentKind.Json or DocumentKind.Jsonl or DocumentKind.Parquet or DocumentKind.Xlsx or DocumentKind.Zip;
+            IReadOnlyList<ColumnDefinition> targetColsForExtract = (options.AutoSchema && isTabularDatasetKind) || columnsHolder.Current.Count == 0
+                ? []
+                : columnsHolder.Current;
             var defaultSplit = ParseSplitHint(tracked.SplitHint);
             long? verifiedSourceRowCount = null;
             var allLinks = new List<string>();
@@ -903,13 +962,13 @@ public sealed class ResearchJobRunner
 
                 foreach (var entry in entries)
                 {
-                    var currentCols = columnsHolder.Current;
                     var ctx = new ExtractionContext(ownerId, projectId, jobId, $"{tracked.Url}#{entry.EntryPath}", topic, options, null);
-                    var entryExtracted = await extractor.ExtractAsync(entry.Document, currentCols, ctx, ct);
+                    var entryExtracted = await extractor.ExtractAsync(entry.Document, targetColsForExtract, ctx, ct);
                     var entrySplit = ParseSplitHint(entry.SplitHint) ?? defaultSplit;
 
-                    if (entryExtracted.Count > 0 && (options.AutoSchema || currentCols.Count == 0))
+                    if (entryExtracted.Count > 0 && (options.AutoSchema || columnsHolder.Current.Count == 0))
                     {
+                        CollectSourceCols(entryExtracted);
                         var disc = entryExtracted.Where(e => e.DiscoveredColumns is { Count: > 0 })
                             .SelectMany(e => e.DiscoveredColumns!)
                             .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
@@ -931,11 +990,11 @@ public sealed class ResearchJobRunner
                 var parsed = await pqParser.ParseStreamAsync(pqStream, maxRows: null, ct);
                 parsedTableCount = parsed.Tables.Count;
 
-                var currentCols = columnsHolder.Current;
                 var extractionCtx = new ExtractionContext(ownerId, projectId, jobId, tracked.Url, topic, options, markdownContent);
-                var extracted = await extractor.ExtractAsync(parsed, currentCols, extractionCtx, ct);
-                if (extracted.Count > 0 && (options.AutoSchema || currentCols.Count == 0))
+                var extracted = await extractor.ExtractAsync(parsed, targetColsForExtract, extractionCtx, ct);
+                if (extracted.Count > 0 && (options.AutoSchema || columnsHolder.Current.Count == 0))
                 {
+                    CollectSourceCols(extracted);
                     var disc = extracted.Where(e => e.DiscoveredColumns is { Count: > 0 })
                         .SelectMany(e => e.DiscoveredColumns!)
                         .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
@@ -954,22 +1013,35 @@ public sealed class ResearchJobRunner
                     return;
                 }
 
-                if (contentBytes is null)
+                ParsedDocument parsed;
+                if (contentBytes is null && docKind == DocumentKind.Csv && parser is CsvParser csvParser)
                 {
                     await using var fs = storage.OpenRead(storagePathForRead!);
-                    using var ms = new MemoryStream();
-                    await fs.CopyToAsync(ms, ct);
-                    contentBytes = ms.ToArray();
+                    parsed = csvParser.ParseStream(fs, baseUri);
                 }
-
-                var parsed = parser.Parse(contentBytes, baseUri);
+                else if (contentBytes is null && docKind == DocumentKind.Jsonl && parser is JsonlParser jsonlParser)
+                {
+                    await using var fs = storage.OpenRead(storagePathForRead!);
+                    parsed = jsonlParser.ParseStream(fs, baseUri);
+                }
+                else
+                {
+                    if (contentBytes is null)
+                    {
+                        await using var fs = storage.OpenRead(storagePathForRead!);
+                        using var ms = new MemoryStream();
+                        await fs.CopyToAsync(ms, ct);
+                        contentBytes = ms.ToArray();
+                    }
+                    parsed = parser.Parse(contentBytes, baseUri);
+                }
                 parsedTitle = parsed.Title;
                 parsedTextLength = parsed.Text.Length;
                 parsedTableCount = parsed.Tables.Count;
                 allLinks = parsed.Links;
                 combinedTextForFilter = $"{parsed.Title} {parsed.Text}";
 
-                if (!string.IsNullOrWhiteSpace(parsedTitle))
+                if (!string.IsNullOrWhiteSpace(parsedTitle) && string.IsNullOrWhiteSpace(tracked.Title))
                     tracked.Title = Truncate(parsedTitle, 500);
 
                 // Apply text filters for web sources
@@ -996,11 +1068,11 @@ public sealed class ResearchJobRunner
                     }
                 }
 
-                var currentCols = columnsHolder.Current;
                 var extractionCtx = new ExtractionContext(ownerId, projectId, jobId, tracked.Url, topic, options, markdownContent);
-                var extracted = await extractor.ExtractAsync(parsed, currentCols, extractionCtx, ct);
-                if (extracted.Count > 0 && (options.AutoSchema || currentCols.Count == 0))
+                var extracted = await extractor.ExtractAsync(parsed, targetColsForExtract, extractionCtx, ct);
+                if (extracted.Count > 0 && (options.AutoSchema || columnsHolder.Current.Count == 0))
                 {
+                    CollectSourceCols(extracted);
                     var disc = extracted.Where(e => e.DiscoveredColumns is { Count: > 0 })
                         .SelectMany(e => e.DiscoveredColumns!)
                         .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
@@ -1062,9 +1134,24 @@ public sealed class ResearchJobRunner
             sourceRepo.Update(tracked);
             await uow.SaveChangesAsync(ct);
 
-            var currentColumns = columnsHolder.Current;
+            var sourceColumns = sourceDiscoveredColumns.Count > 0
+                ? sourceDiscoveredColumns
+                : columnsHolder.Current.ToList();
+            if (sourceColumns.Count == 0 && extractedAll.Count > 0)
+            {
+                var keys = extractedAll.Take(100).SelectMany(e => e.Record.Values.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+                sourceColumns = keys.Select(k => new ColumnDefinition
+                {
+                    Name = k,
+                    DisplayName = Domain.Rules.ColumnNameSanitizer.ToDisplayName(k, k),
+                    DataType = ColumnTypeInferrer.InferType(extractedAll.Take(100).Select(e => e.Record.Values.TryGetValue(k, out var v) ? v : null))
+                }).ToList();
+            }
+
+            var currentColumns = options.AutoSchema ? sourceColumns : columnsHolder.Current;
             var insertedCount = 0;
             var malformedCount = 0;
+            var suitabilitySamples = new List<Dictionary<string, string?>>(Math.Min(5000, extractedAll.Count));
 
             if (extractedAll.Count > 0)
             {
@@ -1072,8 +1159,12 @@ public sealed class ResearchJobRunner
                 var now = _clock.UtcNow;
 
                 // Load existing non-duplicate hashes once for fast O(1) dedupe
-                var existingHashList = await db.DatasetRecords.AsNoTracking()
-                    .Where(r => r.ProjectId == projectId && !r.IsDuplicate)
+                // In AutoSchema mode, scope dedupe strictly to this source so datasets stay isolated.
+                var existingHashQuery = db.DatasetRecords.AsNoTracking()
+                    .Where(r => r.ProjectId == projectId && !r.IsDuplicate);
+                if (options.AutoSchema)
+                    existingHashQuery = existingHashQuery.Where(r => r.SourceId == tracked.Id);
+                var existingHashList = await existingHashQuery
                     .Select(r => new { r.ContentHash, r.Id })
                     .ToListAsync(ct);
                 var existingHashMap = new Dictionary<string, Guid>(existingHashList.Count + extractedAll.Count, StringComparer.Ordinal);
@@ -1110,12 +1201,15 @@ public sealed class ResearchJobRunner
                         rawBatch.Add(rawEntity);
 
                         var (normalizedValues, _, _) = DataQualityValidator.NormalizeAndAudit(item.Values, currentColumns);
+                        if (suitabilitySamples.Count < 5000)
+                            suitabilitySamples.Add(normalizedValues);
                         var procHash = RecordData.ComputeContentHash(normalizedValues);
                         var isDup = existingHashMap.TryGetValue(procHash, out var dupOfId);
 
                         var procEntity = new DatasetRecord
                         {
                             ProjectId = projectId,
+                            SourceId = tracked.Id,
                             RawRecordId = rawEntity.Id,
                             DataJson = RecordData.Serialize(normalizedValues),
                             ContentHash = procHash,
@@ -1146,17 +1240,22 @@ public sealed class ResearchJobRunner
                 }
             }
 
-            // Stage: Completed
+            // Stage: Completed — persist per-source columns & ML/DL suitability analysis
             tracked.Status = SourceStatus.Done;
             tracked.ProcessingStage = SourceProcessingStage.Completed;
             tracked.LockedBy = null;
             tracked.LockedUntil = null;
             tracked.LastError = null;
             tracked.RecordCount = insertedCount;
-            tracked.VerifiedRowCount = verifiedSourceRowCount.HasValue && verifiedSourceRowCount.Value > int.MaxValue
-                ? insertedCount
-                : insertedCount;
+            tracked.VerifiedRowCount = insertedCount;
             tracked.MalformedRowCount = malformedCount;
+            if (sourceColumns.Count > 0)
+                tracked.SetColumns(sourceColumns);
+            if (insertedCount > 0)
+            {
+                var suit = DatasetSuitabilityAnalyzer.Analyze(tracked, topic, sourceColumns, suitabilitySamples, insertedCount);
+                tracked.SuitabilityJson = DatasetSuitabilityAnalyzer.Serialize(suit);
+            }
             sourceRepo.Update(tracked);
             await uow.SaveChangesAsync(ct);
 
@@ -1361,7 +1460,12 @@ public sealed class ResearchJobRunner
             var level = status == ResearchJobStatus.Failed ? EventLevel.Error : EventLevel.Info;
             var msg = status switch
             {
-                ResearchJobStatus.Completed => stopReason == "DurationLimit" ? "Job completed (duration limit reached)." : "Job completed.",
+                ResearchJobStatus.Completed => stopReason switch
+                {
+                    "DurationLimit" => "Araştırma tamamlandı (süre limitine ulaşıldı).",
+                    "DatasetLimitReached" => "Araştırma tamamlandı (hedef veri seti sayısına ulaşıldı).",
+                    _ => "Job completed."
+                },
                 ResearchJobStatus.Paused => "Job paused.",
                 ResearchJobStatus.Stopped => "Job stopped.",
                 ResearchJobStatus.Failed => $"Job failed: {lastError}",
@@ -1559,31 +1663,42 @@ public sealed class ResearchJobRunner
                 return;
             }
 
-            if (latest is not null && latest.Version == 1 && latest.GetColumns().Count == 0)
+            await uow.ExecuteInTransactionAsync(async innerCt =>
             {
-                latest.SetColumns(existingCols);
-                db.DatasetSchemas.Update(latest);
-            }
-            else
-            {
-                var nextVersion = ((await schemas.GetLatestAsync(projectId, ct))?.Version ?? 0) + 1;
-                var newSchema = new DatasetSchema
+                if (latest is not null && latest.Version == 1 && latest.GetColumns().Count == 0)
                 {
-                    ProjectId = projectId,
-                    Version = nextVersion,
-                    CreatedAt = _clock.UtcNow
-                };
-                newSchema.SetColumns(existingCols);
-                await schemas.AddAsync(newSchema, ct);
-                project.CurrentSchemaId = newSchema.Id;
-                await db.ResearchJobs
-                    .Where(j => j.Id == jobId)
-                    .ExecuteUpdateAsync(s => s.SetProperty(j => j.SchemaId, newSchema.Id), ct);
-            }
+                    latest.SetColumns(existingCols);
+                    db.DatasetSchemas.Update(latest);
+                    await uow.SaveChangesAsync(innerCt);
+                }
+                else
+                {
+                    var nextVersion = ((await schemas.GetLatestAsync(projectId, innerCt))?.Version ?? 0) + 1;
+                    var newSchema = new DatasetSchema
+                    {
+                        ProjectId = projectId,
+                        Version = nextVersion,
+                        CreatedAt = _clock.UtcNow
+                    };
+                    newSchema.SetColumns(existingCols);
 
-            project.UpdatedAt = _clock.UtcNow;
-            projects.Update(project);
-            await uow.SaveChangesAsync(ct);
+                    // Save DatasetSchema FIRST so ResearchJobs.SchemaId FK (23503) is strictly satisfied!
+                    await schemas.AddAsync(newSchema, innerCt);
+                    await uow.SaveChangesAsync(innerCt);
+
+                    if (await schemas.ExistsAsync(newSchema.Id, projectId, innerCt))
+                    {
+                        project.CurrentSchemaId = newSchema.Id;
+                        project.UpdatedAt = _clock.UtcNow;
+                        projects.Update(project);
+                        await uow.SaveChangesAsync(innerCt);
+
+                        await db.ResearchJobs
+                            .Where(j => j.Id == jobId)
+                            .ExecuteUpdateAsync(s => s.SetProperty(j => j.SchemaId, (Guid?)newSchema.Id), innerCt);
+                    }
+                }
+            }, ct);
 
             columnsHolder.Current = existingCols;
             var preview = string.Join(", ", added.Take(8).Select(c => c.Name));

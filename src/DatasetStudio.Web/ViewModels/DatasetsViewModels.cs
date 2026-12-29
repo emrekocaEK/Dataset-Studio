@@ -5,17 +5,25 @@ namespace DatasetStudio.Web.ViewModels;
 public sealed class DatasetsIndexViewModel
 {
     public IReadOnlyList<DatasetListItemDto> Datasets { get; init; } = [];
+    public IReadOnlyList<CollectedDatasetSummaryDto> CollectedDatasets { get; init; } = [];
+    public IReadOnlyList<ProjectSummaryDto> Projects { get; init; } = [];
+    public Guid? FilterProjectId { get; init; }
     public string? ErrorMessage { get; init; }
 
-    public int TotalDatasets => Datasets.Count;
-    public int TotalRecords => Datasets.Sum(d => d.RecordCount);
+    public int TotalDatasets => CollectedDatasets.Count > 0 ? CollectedDatasets.Count : Datasets.Count;
+    public int TotalRecords => CollectedDatasets.Count > 0 ? CollectedDatasets.Sum(d => d.Source.RecordCount) : Datasets.Sum(d => d.RecordCount);
     public int TotalRawRecords => Datasets.Sum(d => d.RawRecordCount);
-    public int TotalDuplicates => Datasets.Sum(d => d.DuplicateCount);
+    public int TotalDuplicates => CollectedDatasets.Count > 0 ? CollectedDatasets.Sum(d => d.Suitability.DuplicateCount) : Datasets.Sum(d => d.DuplicateCount);
+    public int MlRecommendedCount => CollectedDatasets.Count(d => d.Suitability.PrimaryParadigm == "MachineLearning");
+    public int DlOrHybridCount => CollectedDatasets.Count(d => d.Suitability.PrimaryParadigm != "MachineLearning");
 }
 
 public sealed class DatasetDetailsViewModel
 {
     public ProjectDetailDto? Project { get; init; }
+    public IReadOnlyList<CollectedDatasetSummaryDto> CollectedDatasets { get; init; } = [];
+    public CollectedDatasetSummaryDto? SelectedDataset { get; init; }
+    public Guid? SelectedSourceId { get; init; }
     public IReadOnlyList<ExportDto> Exports { get; init; } = [];
     public IReadOnlyList<VersionDto> Versions { get; init; } = [];
     public IReadOnlyList<SourceItemDto> Sources { get; init; } = [];

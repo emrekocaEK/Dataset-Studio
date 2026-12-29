@@ -151,10 +151,18 @@ public sealed class ProjectService : IProjectService
         }).ToList();
         schema.SetColumns(normalizedCols);
 
-        await _projects.AddAsync(project, ct);
-        await _schemas.AddAsync(schema, ct);
-        project.CurrentSchemaId = schema.Id;
-        await _uow.SaveChangesAsync(ct);
+        await _uow.ExecuteInTransactionAsync(async innerCt =>
+        {
+            await _projects.AddAsync(project, innerCt);
+            await _uow.SaveChangesAsync(innerCt);
+
+            await _schemas.AddAsync(schema, innerCt);
+            await _uow.SaveChangesAsync(innerCt);
+
+            project.CurrentSchemaId = schema.Id;
+            _projects.Update(project);
+            await _uow.SaveChangesAsync(innerCt);
+        }, ct);
 
         await _audit.LogAsync("project.created", "Project", project.Id.ToString(), project.Id, new
         {

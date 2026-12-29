@@ -1,60 +1,40 @@
 @model ResearchWizardViewModel
-@using System.Text.Json
 @{
-    ViewData["Title"] = L["wizard.title"].Value;
-    var templatesJson = JsonSerializer.Serialize(SchemaTemplates.GetAll(), DatasetStudio.Domain.ValueObjects.ResearchOptions.JsonOptions);
-    var projectSchemasJson = JsonSerializer.Serialize(Model.ProjectSchemasJson);
-    var formats = new DocumentKind[]
+    ViewData["Title"] = "Yeni Araştırma Başlat";
+    var datasetCountPresets = new[] { 3, 5, 10, 15, 25 };
+    var durationPresets = new (string Value, string Label)[]
     {
-        DocumentKind.Html, DocumentKind.Csv, DocumentKind.Json,
-        DocumentKind.Jsonl, DocumentKind.Xlsx, DocumentKind.Pdf, DocumentKind.Parquet
-    };
-    var durationPresets = new (string Value, string LabelKey)[]
-    {
-        ("15", "wizard.pref.duration.15"),
-        ("30", "wizard.pref.duration.30"),
-        ("60", "wizard.pref.duration.60"),
-        ("180", "wizard.pref.duration.180"),
-        ("custom", "wizard.pref.duration.custom"),
-        ("unlimited", "wizard.pref.duration.unlimited")
+        ("5", "5 dk"),
+        ("15", "15 dk"),
+        ("30", "30 dk"),
+        ("60", "60 dk"),
+        ("custom", "Özel"),
+        ("unlimited", "Süresiz")
     };
 }
 
-<partial name="_PageHeader" model='(L["wizard.title"].Value, (string?)L["wizard.subtitle"].Value, (string?)null, (string?)null, (string?)null)' />
+<partial name="_PageHeader" model='("Yeni Araştırma Başlat", (string?)"Konuyu, kaynakları, kaç veri seti toplanacağını ve süre limitini seçin. Sütunlar otomatik keşfedilir; ardından her veri setini tek tek inceleyip seçebilirsiniz.", (string?)null, (string?)null, (string?)null)' />
 
 @if (!string.IsNullOrWhiteSpace(Model.LoadError))
 {
     <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.LoadError, "/ResearchJobs/New")' />
 }
 
-<!-- 5-Step Stepper -->
-<div class="ds-card p-3 mb-4">
-    <div class="ds-stepper justify-content-between">
-        <button type="button" class="ds-step active border-0" data-wizard-step="1">
-            <span class="ds-step-num">1</span>
-            <span>@L["wizard.step1"]</span>
-        </button>
-        <button type="button" class="ds-step border-0" data-wizard-step="2">
-            <span class="ds-step-num">2</span>
-            <span>@L["wizard.step2"]</span>
-        </button>
-        <button type="button" class="ds-step border-0" data-wizard-step="3">
-            <span class="ds-step-num">3</span>
-            <span>@L["wizard.step3"]</span>
-        </button>
-        <button type="button" class="ds-step border-0" data-wizard-step="4">
-            <span class="ds-step-num">4</span>
-            <span>@L["wizard.step4"]</span>
-        </button>
-        <button type="button" class="ds-step border-0" data-wizard-step="5">
-            <span class="ds-step-num">5</span>
-            <span>@L["wizard.step5"]</span>
-        </button>
-    </div>
-</div>
-
-<form id="ds-wizard-form" method="post" action="/ResearchJobs/New" data-loading novalidate>
+<form id="ds-mvp-research-form" method="post" action="/ResearchJobs/New" data-loading novalidate>
     @Html.AntiForgeryToken()
+    <input type="hidden" name="SchemaMode" value="auto" />
+    <input type="hidden" name="ColumnsJson" value="[]" />
+    <input type="hidden" name="AutoDiscover" value="true" />
+    <input type="hidden" name="MaxDepth" value="0" />
+    <input type="hidden" name="MaxSources" value="100" />
+    <input type="hidden" name="MaxPagesPerDomain" value="50" />
+    <input type="hidden" name="SameDomainOnly" value="true" />
+    <input type="hidden" name="Parallelism" value="3" />
+    <input type="hidden" name="RequestDelayMs" value="300" />
+    <input type="hidden" name="MaxRetries" value="3" />
+    <input type="hidden" name="UseAiExtraction" value="true" />
+    <input type="hidden" name="RespectRobotsTxt" value="true" />
+    <input type="hidden" name="PreferredExportFormat" value="Csv" />
 
     @if (!ViewData.ModelState.IsValid)
     {
@@ -63,466 +43,215 @@
         </div>
     }
 
-    <!-- STEP 1: Project & Topic -->
-    <div class="ds-card mb-4" data-wizard-panel="1">
-        <h4 class="fw-bold mb-1">@L["wizard.step1.title"]</h4>
-        <p class="small text-muted mb-4">@L["wizard.step1.subtitle"]</p>
-
-        <div class="d-flex flex-wrap gap-3 mb-4">
-            <div class="form-check">
-                <input class="form-check-input" type="radio" name="ProjectMode" id="modeExisting" value="existing"
-                       @(Model.ProjectMode != "new" ? "checked" : "") @(Model.Projects.Count == 0 ? "disabled" : "") />
-                <label class="form-check-label fw-medium" for="modeExisting">@L["wizard.projectMode.existing"]</label>
-            </div>
-            <div class="form-check">
-                <input class="form-check-input" type="radio" name="ProjectMode" id="modeNew" value="new"
-                       @(Model.ProjectMode == "new" || Model.Projects.Count == 0 ? "checked" : "") />
-                <label class="form-check-label fw-medium" for="modeNew">@L["wizard.projectMode.new"]</label>
-            </div>
-        </div>
-
-        <div id="ds-project-existing-wrap" class="mb-3">
-            <label class="form-label" for="ProjectId">@L["wizard.field.project"] *</label>
-            <select id="ProjectId" name="ProjectId" class="form-select">
-                <option value="">@L["wizard.field.selectProject"]</option>
-                @foreach (var p in Model.Projects)
-                {
-                    <option value="@p.Id" selected="@(Model.ProjectId == p.Id)">@p.Name (@p.ColumnCount @L["projects.metric.columns"])</option>
-                }
-            </select>
-        </div>
-
-        <div id="ds-project-new-wrap" class="d-none mb-3">
-            <div class="row g-3">
-                <div class="col-12 col-md-6">
-                    <label class="form-label" for="NewProjectName">@L["wizard.field.newProjectName"] *</label>
-                    <input type="text" id="NewProjectName" name="NewProjectName" class="form-control" value="@Model.NewProjectName"
-                           maxlength="200" placeholder="@L["wizard.field.newProjectNamePlaceholder"]" />
-                </div>
-                <div class="col-12 col-md-6">
-                    <label class="form-label" for="NewProjectDescription">@L["wizard.field.newProjectDesc"]</label>
-                    <input type="text" id="NewProjectDescription" name="NewProjectDescription" class="form-control" value="@Model.NewProjectDescription"
-                           maxlength="2000" placeholder="@L["wizard.field.newProjectDescPlaceholder"]" />
-                </div>
-            </div>
-        </div>
-
-        <div class="row g-3">
-            <div class="col-12 col-md-6">
-                <label class="form-label" for="JobName">@L["wizard.field.jobName"] *</label>
-                <input type="text" id="JobName" name="JobName" class="form-control" value="@Model.JobName"
-                       maxlength="250" required placeholder="@L["wizard.field.jobNamePlaceholder"]" />
-            </div>
-            <div class="col-12 col-md-6">
-                <label class="form-label" for="Topic">@L["wizard.field.topic"]</label>
-                <input type="text" id="Topic" name="Topic" class="form-control" value="@Model.Topic"
-                       maxlength="1000" placeholder="@L["wizard.field.topicPlaceholder"]" />
-                <div class="form-text">@L["wizard.field.topicHint"]</div>
-            </div>
-        </div>
-
-        <div class="mt-4 p-3 rounded-4 d-flex flex-wrap align-items-center justify-content-between gap-3"
-             style="background:var(--ds-gradient-soft);border:1px solid rgba(59,130,246,0.28);">
-            <div>
-                <div class="fw-bold small"><i class="bi bi-magic me-1 text-primary"></i>@L["wizard.quickAuto.title"]</div>
-                <div class="small text-muted">@L["wizard.quickAuto.subtitle"]</div>
-            </div>
-            <button type="submit" name="QuickAutoLaunch" value="true" id="ds-quick-auto-btn" class="ds-btn-gradient px-4 flex-shrink-0">
-                <i class="bi bi-rocket-takeoff-fill"></i>
-                <span>@L["wizard.quickAuto.button"]</span>
-            </button>
-        </div>
-    </div>
-
-    <!-- STEP 2: Schema Mode & Dynamic Column Designer -->
-    <div class="ds-card mb-4 d-none" data-wizard-panel="2" id="ds-wizard-column-designer">
-        <h4 class="fw-bold mb-1">@L["wizard.step2.title"]</h4>
-        <p class="small text-muted mb-3">@L["wizard.step2.subtitle"]</p>
-
-        <div class="row g-3 mb-4">
-            <div class="col-12 col-md-6">
-                <input type="radio" class="btn-check" name="SchemaMode" id="schemaModeAuto" value="auto" @(Model.SchemaMode != "custom" ? "checked" : "") />
-                <label class="btn btn-outline-primary w-100 text-start p-3 rounded-4 h-100" for="schemaModeAuto" style="border-color:var(--ds-border-strong);color:var(--ds-text);">
-                    <div class="d-flex align-items-center gap-2 fw-bold mb-1">
-                        <i class="bi bi-stars text-primary fs-5"></i>
-                        <span>@L["wizard.schemaMode.autoTitle"]</span>
-                        <span class="ds-badge ds-badge-emerald ms-auto">@L["wizard.schemaMode.recommended"]</span>
+    <div class="row g-4">
+        <div class="col-12 col-xl-8">
+            <div class="ds-card p-4 mb-4">
+                <!-- 1. Project -->
+                <div class="mb-4">
+                    <label class="form-label fw-bold mb-2">1. Proje</label>
+                    <div class="d-flex flex-wrap gap-3 mb-3">
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="ProjectMode" id="modeExisting" value="existing"
+                                   @(Model.ProjectMode != "new" && Model.Projects.Count > 0 ? "checked" : "") @(Model.Projects.Count == 0 ? "disabled" : "") />
+                            <label class="form-check-label fw-medium" for="modeExisting">Mevcut projeye ekle</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="ProjectMode" id="modeNew" value="new"
+                                   @(Model.ProjectMode == "new" || Model.Projects.Count == 0 ? "checked" : "") />
+                            <label class="form-check-label fw-medium" for="modeNew">Yeni proje oluştur</label>
+                        </div>
                     </div>
-                    <div class="small text-muted">@L["wizard.schemaMode.autoDesc"]</div>
-                </label>
-            </div>
-            <div class="col-12 col-md-6">
-                <input type="radio" class="btn-check" name="SchemaMode" id="schemaModeCustom" value="custom" @(Model.SchemaMode == "custom" ? "checked" : "") />
-                <label class="btn btn-outline-primary w-100 text-start p-3 rounded-4 h-100" for="schemaModeCustom" style="border-color:var(--ds-border-strong);color:var(--ds-text);">
-                    <div class="d-flex align-items-center gap-2 fw-bold mb-1">
-                        <i class="bi bi-layout-three-columns text-primary fs-5"></i>
-                        <span>@L["wizard.schemaMode.customTitle"]</span>
+
+                    <div id="ds-project-existing-wrap">
+                        <select id="ProjectId" name="ProjectId" class="form-select">
+                            <option value="">Proje seçin...</option>
+                            @foreach (var p in Model.Projects)
+                            {
+                                <option value="@p.Id" data-topic="@p.Topic" selected="@(Model.ProjectId == p.Id)">
+                                    @p.Name @(!string.IsNullOrWhiteSpace(p.Topic) ? $"— {p.Topic}" : "")
+                                </option>
+                            }
+                        </select>
+                        <div class="form-text">Aynı proje altında istediğiniz kadar farklı araştırma başlatabilirsiniz.</div>
                     </div>
-                    <div class="small text-muted">@L["wizard.schemaMode.customDesc"]</div>
-                </label>
-            </div>
-        </div>
 
-        <div id="ds-manual-schema-panel" class="@(Model.SchemaMode == "custom" ? "" : "d-none")">
-        <div class="d-flex flex-wrap align-items-start justify-content-end gap-2 mb-3">
-            <div class="d-flex flex-wrap gap-2">
-                <button type="button" class="ds-btn-soft py-1 px-2 small" data-bs-toggle="modal" data-bs-target="#ds-schema-import-modal">
-                    <i class="bi bi-upload"></i><span>@L["wizard.schema.importJson"]</span>
-                </button>
-                <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-export>
-                    <i class="bi bi-download"></i><span>@L["wizard.schema.exportJson"]</span>
-                </button>
-                <button type="button" class="ds-btn-gradient py-1 px-3 small" data-cd-add>
-                    <i class="bi bi-plus-lg"></i><span>@L["wizard.schema.addColumn"]</span>
-                </button>
-            </div>
-        </div>
-
-        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-            <span class="small fw-semibold text-muted me-1">@L["wizard.schema.templates"]:</span>
-            <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="products"><i class="bi bi-bag-check"></i> @L["wizard.schema.template.products"]</button>
-            <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="articles"><i class="bi bi-newspaper"></i> @L["wizard.schema.template.articles"]</button>
-            <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="companies"><i class="bi bi-buildings"></i> @L["wizard.schema.template.companies"]</button>
-            <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="jobs"><i class="bi bi-briefcase"></i> @L["wizard.schema.template.jobs"]</button>
-        </div>
-
-        <div class="alert alert-danger py-2 small d-none" data-cd-error-summary></div>
-        <div data-cd-rows></div>
-        <div class="text-center text-muted py-4 small d-none" data-cd-empty>@L["wizard.schema.empty"]</div>
-
-        <div id="ds-save-schema-wrap" class="form-check form-switch mt-3 pt-3 border-top" style="border-color:var(--ds-border)!important;">
-            <input class="form-check-input" type="checkbox" id="SaveSchemaChanges" name="SaveSchemaChanges" value="true" @(Model.SaveSchemaChanges ? "checked" : "") />
-            <label class="form-check-label small" for="SaveSchemaChanges">@L["wizard.field.updateSchema"]</label>
-        </div>
-        </div>
-
-        <input type="hidden" id="ColumnsJson" name="ColumnsJson" value="@Model.ColumnsJson" />
-    </div>
-
-    <!-- STEP 3: Sources -->
-    <div class="ds-card mb-4 d-none" data-wizard-panel="3">
-        <h4 class="fw-bold mb-1">@L["wizard.step3.title"]</h4>
-        <p class="small text-muted mb-4">@L["wizard.step3.subtitle"]</p>
-
-        <div class="mb-3">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
-                <label class="form-label mb-0" for="UrlsText">@L["wizard.sources.urlsLabel"]</label>
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                    <span class="ds-badge ds-badge-emerald"><span id="ds-url-valid-count">0</span> @L["wizard.sources.validCount"]</span>
-                    <span class="ds-badge ds-badge-rose"><span id="ds-url-invalid-count">0</span> @L["wizard.sources.invalidCount"]</span>
-                    <span class="ds-badge ds-badge-amber"><span id="ds-url-dup-count">0</span> @L["wizard.sources.duplicateCount"]</span>
-                    <button type="button" id="ds-url-clean-btn" class="ds-btn-soft py-0 px-2 small d-none">
-                        <i class="bi bi-magic"></i><span>@L["wizard.sources.cleanButton"]</span>
-                    </button>
-                </div>
-            </div>
-            <textarea id="UrlsText" name="UrlsText" class="form-control font-monospace small" rows="7"
-                      placeholder="@L["wizard.sources.urlsPlaceholder"]">@Model.UrlsText</textarea>
-            <div id="ds-sources-error" class="text-danger small mt-1 d-none">@L["wizard.sources.errNeedSource"]</div>
-        </div>
-
-        <div class="p-3 rounded-4 mb-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
-            <div class="form-check form-switch">
-                <input class="form-check-input" type="checkbox" id="AutoDiscover" name="AutoDiscover" value="true" @(Model.AutoDiscover ? "checked" : "") />
-                <label class="form-check-label fw-semibold" for="AutoDiscover">@L["wizard.sources.autoDiscover"]</label>
-                <div class="form-text">@L["wizard.sources.autoDiscoverHint"]</div>
-            </div>
-        </div>
-
-        <div class="row g-3">
-            <div class="col-12 col-sm-4">
-                <label class="form-label" for="MaxSources">@L["wizard.sources.maxSources"]</label>
-                <input type="number" id="MaxSources" name="MaxSources" class="form-control" value="@Model.MaxSources" min="1" max="5000" />
-            </div>
-            <div class="col-12 col-sm-4">
-                <label class="form-label" for="MaxDepth">@L["wizard.sources.maxDepth"]</label>
-                <input type="number" id="MaxDepth" name="MaxDepth" class="form-control" value="@Model.MaxDepth" min="0" max="5" />
-            </div>
-            <div class="col-12 col-sm-4">
-                <label class="form-label" for="MaxPagesPerDomain">@L["wizard.sources.maxPagesPerDomain"]</label>
-                <input type="number" id="MaxPagesPerDomain" name="MaxPagesPerDomain" class="form-control" value="@Model.MaxPagesPerDomain" min="1" max="1000" />
-            </div>
-            <div class="col-12">
-                <div class="form-check form-switch">
-                    <input class="form-check-input" type="checkbox" id="SameDomainOnly" name="SameDomainOnly" value="true" @(Model.SameDomainOnly ? "checked" : "") />
-                    <label class="form-check-label small fw-medium" for="SameDomainOnly">@L["wizard.sources.sameDomainOnly"]</label>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- STEP 4: Preferences -->
-    <div class="ds-card mb-4 d-none" data-wizard-panel="4">
-        <h4 class="fw-bold mb-1">@L["wizard.step4.title"]</h4>
-        <p class="small text-muted mb-4">@L["wizard.step4.subtitle"]</p>
-
-        <div class="mb-4">
-            <label class="form-label d-block mb-2">@L["wizard.pref.duration"]</label>
-            <input type="hidden" id="DurationPreset" name="DurationPreset" value="@Model.DurationPreset" />
-            <div class="d-flex flex-wrap gap-2">
-                @foreach (var dp in durationPresets)
-                {
-                    <button type="button" data-duration-preset="@dp.Value"
-                            class="ds-btn-soft @(Model.DurationPreset == dp.Value ? "active border-primary text-primary" : "")">
-                        @L[dp.LabelKey]
-                    </button>
-                }
-            </div>
-            <div id="ds-custom-duration-wrap" class="mt-2 @(Model.DurationPreset == "custom" ? "" : "d-none")" style="max-width:220px;">
-                <label class="form-label small" for="CustomDurationMinutes">@L["wizard.pref.durationMinutes"]</label>
-                <input type="number" id="CustomDurationMinutes" name="CustomDurationMinutes" class="form-control form-control-sm"
-                       value="@Model.CustomDurationMinutes" min="1" max="1440" />
-            </div>
-        </div>
-
-        <div class="mb-4">
-            <label class="form-label d-block mb-2">@L["wizard.pref.formats"]</label>
-            <div class="d-flex flex-wrap gap-3">
-                @foreach (var fmt in formats)
-                {
-                    var id = $"fmt-{fmt}";
-                    var isChecked = Model.AllowedFormats.Contains(fmt);
-                    <div class="form-check">
-                        <input class="form-check-input" type="checkbox" name="AllowedFormats" value="@fmt" id="@id" @(isChecked ? "checked" : "") />
-                        <label class="form-check-label fw-medium small" for="@id">@fmt.ToString().ToUpperInvariant()</label>
-                    </div>
-                }
-            </div>
-        </div>
-
-        <div class="row g-3 mb-4">
-            <div class="col-12 col-md-4">
-                <div class="p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
-                    <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" id="UseAiExtraction" name="UseAiExtraction" value="true" @(Model.UseAiExtraction ? "checked" : "") />
-                        <label class="form-check-label fw-semibold small" for="UseAiExtraction">@L["wizard.pref.useAiExtraction"]</label>
-                        <div class="form-text">@L["wizard.pref.useAiExtractionHint"]</div>
+                    <div id="ds-project-new-wrap" class="d-none">
+                        <div class="row g-3">
+                            <div class="col-12 col-md-6">
+                                <label class="form-label small" for="NewProjectName">Yeni Proje Adı *</label>
+                                <input type="text" id="NewProjectName" name="NewProjectName" class="form-control" value="@Model.NewProjectName"
+                                       maxlength="200" placeholder="Örn: Kanser Teşhis Araştırması" />
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label small" for="NewProjectDescription">Açıklama (isteğe bağlı)</label>
+                                <input type="text" id="NewProjectDescription" name="NewProjectDescription" class="form-control" value="@Model.NewProjectDescription"
+                                       maxlength="2000" placeholder="Kısa proje notu" />
+                            </div>
+                        </div>
                     </div>
                 </div>
-            </div>
-            <div class="col-12 col-md-4">
-                <div class="p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
-                    <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" id="UseFirecrawl" name="UseFirecrawl" value="true" @(Model.UseFirecrawl ? "checked" : "") />
-                        <label class="form-check-label fw-semibold small" for="UseFirecrawl">@L["wizard.pref.useFirecrawl"]</label>
-                        <div class="form-text">@L["wizard.pref.useFirecrawlHint"]</div>
-                    </div>
-                </div>
-            </div>
-            <div class="col-12 col-md-4">
-                <div class="p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
-                    <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" id="RespectRobotsTxt" name="RespectRobotsTxt" value="true" @(Model.RespectRobotsTxt ? "checked" : "") />
-                        <label class="form-check-label fw-semibold small" for="RespectRobotsTxt">@L["wizard.pref.respectRobots"]</label>
-                    </div>
-                </div>
-            </div>
-        </div>
 
-        <div class="row g-3">
-            <div class="col-6 col-md-3">
-                <label class="form-label" for="Parallelism">@L["wizard.pref.parallelism"]</label>
-                <input type="number" id="Parallelism" name="Parallelism" class="form-control" value="@Model.Parallelism" min="1" max="16" />
-            </div>
-            <div class="col-6 col-md-3">
-                <label class="form-label" for="RequestDelayMs">@L["wizard.pref.requestDelayMs"]</label>
-                <input type="number" id="RequestDelayMs" name="RequestDelayMs" class="form-control" value="@Model.RequestDelayMs" min="0" max="60000" step="100" />
-            </div>
-            <div class="col-6 col-md-3">
-                <label class="form-label" for="MaxRetries">@L["wizard.pref.maxRetries"]</label>
-                <input type="number" id="MaxRetries" name="MaxRetries" class="form-control" value="@Model.MaxRetries" min="0" max="10" />
-            </div>
-            <div class="col-6 col-md-3">
-                <label class="form-label" for="PreferredExportFormat">@L["wizard.pref.preferredExport"]</label>
-                <select id="PreferredExportFormat" name="PreferredExportFormat" class="form-select">
-                    @foreach (var exp in Enum.GetValues<ExportFormat>())
-                    {
-                        <option value="@exp" selected="@(Model.PreferredExportFormat == exp)">@exp.ToString().ToUpperInvariant()</option>
-                    }
-                </select>
-            </div>
-        </div>
-    </div>
-
-    <!-- STEP 5: Filters & Review -->
-    <div class="d-none" data-wizard-panel="5">
-        <div class="row g-4 mb-4">
-            <div class="col-12 col-lg-6">
-                <div class="ds-card h-100">
-                    <h5 class="fw-bold mb-1">@L["wizard.filters.title"]</h5>
-                    <p class="small text-muted mb-3">@L["wizard.step5.subtitle"]</p>
-
+                <!-- 2. Topic & Name -->
+                <div class="mb-4">
+                    <label class="form-label fw-bold mb-2">2. Araştırma Konusu</label>
                     <div class="row g-3">
-                        <div class="col-12 col-sm-6">
-                            <label class="form-label" for="IncludeKeywordsText">@L["wizard.filters.includeKeywords"]</label>
-                            <textarea id="IncludeKeywordsText" name="IncludeKeywordsText" class="form-control form-control-sm" rows="3"
-                                      placeholder="@L["wizard.filters.includeKeywordsPlaceholder"]">@Model.IncludeKeywordsText</textarea>
+                        <div class="col-12 col-md-7">
+                            <input type="text" id="Topic" name="Topic" class="form-control form-control-lg" value="@Model.Topic"
+                                   maxlength="1000" required placeholder="Örn: meme kanseri teşhis verileri, kredi risk, müşteri kaybı..." />
+                            <div class="form-text">Sütun seçmenize gerek yok; sistem bulunan her veri setinin kendi yapısını otomatik keşfeder.</div>
                         </div>
-                        <div class="col-12 col-sm-6">
-                            <label class="form-label" for="ExcludeKeywordsText">@L["wizard.filters.excludeKeywords"]</label>
-                            <textarea id="ExcludeKeywordsText" name="ExcludeKeywordsText" class="form-control form-control-sm" rows="3"
-                                      placeholder="@L["wizard.filters.excludeKeywordsPlaceholder"]">@Model.ExcludeKeywordsText</textarea>
-                        </div>
-                        <div class="col-12 col-sm-6">
-                            <label class="form-label" for="UrlIncludePatternsText">@L["wizard.filters.urlIncludePatterns"]</label>
-                            <textarea id="UrlIncludePatternsText" name="UrlIncludePatternsText" class="form-control form-control-sm font-monospace" rows="2"
-                                      placeholder="@L["wizard.filters.urlIncludePlaceholder"]">@Model.UrlIncludePatternsText</textarea>
-                        </div>
-                        <div class="col-12 col-sm-6">
-                            <label class="form-label" for="UrlExcludePatternsText">@L["wizard.filters.urlExcludePatterns"]</label>
-                            <textarea id="UrlExcludePatternsText" name="UrlExcludePatternsText" class="form-control form-control-sm font-monospace" rows="2"
-                                      placeholder="@L["wizard.filters.urlExcludePlaceholder"]">@Model.UrlExcludePatternsText</textarea>
-                        </div>
-                        <div class="col-12 col-sm-5">
-                            <label class="form-label" for="MinTextLength">@L["wizard.filters.minTextLength"]</label>
-                            <input type="number" id="MinTextLength" name="MinTextLength" class="form-control form-control-sm" value="@Model.MinTextLength" min="0" />
-                        </div>
-                        <div class="col-12 col-sm-7">
-                            <label class="form-label" for="RecordContainerSelector">@L["wizard.filters.recordContainer"]</label>
-                            <input type="text" id="RecordContainerSelector" name="RecordContainerSelector" class="form-control form-control-sm font-monospace"
-                                   value="@Model.RecordContainerSelector" placeholder="@L["wizard.filters.recordContainerPlaceholder"]" />
+                        <div class="col-12 col-md-5">
+                            <input type="text" id="JobName" name="JobName" class="form-control form-control-lg" value="@Model.JobName"
+                                   maxlength="250" placeholder="Araştırma adı (opsiyonel)" />
+                            <div class="form-text">Boş bırakırsanız konudan otomatik adlandırılır.</div>
                         </div>
                     </div>
+                </div>
+
+                <!-- 3. Sources -->
+                <div class="mb-4">
+                    <label class="form-label fw-bold mb-2">3. Araştırma Kaynakları</label>
+                    <div class="row g-3 mb-3">
+                        <div class="col-12 col-md-6">
+                            <label class="d-flex align-items-start gap-3 p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);cursor:pointer;">
+                                <input class="form-check-input mt-1 flex-shrink-0" type="checkbox" name="IncludeDatasetPlatforms" value="true" @(Model.IncludeDatasetPlatforms ? "checked" : "") />
+                                <span>
+                                    <span class="fw-semibold d-block">Açık Veri Seti Platformları</span>
+                                    <span class="small text-muted">Hugging Face, Kaggle, GitHub, UCI ve Zenodo'daki gerçek veri setlerini arar ve tam dosyayı indirir.</span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="d-flex align-items-start gap-3 p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);cursor:pointer;">
+                                <input class="form-check-input mt-1 flex-shrink-0" type="checkbox" name="IncludeWebSearch" value="true" @(Model.IncludeWebSearch ? "checked" : "") />
+                                <span>
+                                    <span class="fw-semibold d-block">Web'den Araştırma</span>
+                                    <span class="small text-muted">Ayarlar'da tanımlı web arama servisleri (Tavily / Firecrawl / Gemini) ile açık web kaynaklarını tarar.</span>
+                                </span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <details>
+                        <summary class="small fw-semibold text-primary" style="cursor:pointer;">
+                            <i class="bi bi-link-45deg"></i> Doğrudan veri seti veya web linki eklemek istiyorum (isteğe bağlı)
+                        </summary>
+                        <div class="mt-2">
+                            <textarea id="UrlsText" name="UrlsText" class="form-control font-monospace small" rows="4"
+                                      placeholder="Her satıra bir URL (CSV, Parquet, JSON, GitHub veya Hugging Face linki)...">@Model.UrlsText</textarea>
+                        </div>
+                    </details>
+                </div>
+
+                <!-- 4. Target Dataset Count Limit -->
+                <div class="mb-4">
+                    <label class="form-label fw-bold mb-2">4. Kaç Veri Seti Toplansın? (Limit)</label>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        @foreach (var n in datasetCountPresets)
+                        {
+                            <button type="button" class="ds-btn-soft py-1 px-3 small @(Model.TargetDatasetCount == n ? "active border-primary text-primary fw-bold" : "")"
+                                    data-target-preset="@n">@n Veri Seti</button>
+                        }
+                        <div class="d-inline-flex align-items-center gap-2 ms-sm-2">
+                            <input type="number" id="TargetDatasetCount" name="TargetDatasetCount" class="form-control form-control-sm"
+                                   style="width:90px;" min="1" max="50" value="@(Model.TargetDatasetCount > 0 ? Model.TargetDatasetCount : 5)" />
+                            <span class="small text-muted">adet</span>
+                        </div>
+                    </div>
+                    <div class="form-text">Belirlediğiniz sayıda farklı veri seti başarıyla toplandığında araştırma otomatik tamamlanır.</div>
+                </div>
+
+                <!-- 5. Duration Limit -->
+                <div>
+                    <label class="form-label fw-bold mb-2">5. Çalışma Süresi Limiti</label>
+                    <div class="d-flex flex-wrap gap-2 mb-2">
+                        @foreach (var d in durationPresets)
+                        {
+                            var id = $"dur-{d.Value}";
+                            <input type="radio" class="btn-check" name="DurationPreset" id="@id" value="@d.Value"
+                                   @(string.Equals(Model.DurationPreset, d.Value, StringComparison.OrdinalIgnoreCase) ? "checked" : "") />
+                            <label class="btn btn-outline-primary rounded-pill px-3 py-1 small" for="@id">@d.Label</label>
+                        }
+                    </div>
+                    <div id="ds-custom-duration-wrap" class="d-none mt-2" style="max-width:220px;">
+                        <div class="input-group input-group-sm">
+                            <input type="number" id="CustomDurationMinutes" name="CustomDurationMinutes" class="form-control" min="1" max="1440" value="@(Model.CustomDurationMinutes ?? 20)" />
+                            <span class="input-group-text">dakika</span>
+                        </div>
+                    </div>
+                    <div class="form-text">Büyük dosyaların indirilmesi bağlantı hızına göre uzayabilir. Süre dolduğunda o ana kadar toplanan tüm veri setleri korunur.</div>
                 </div>
             </div>
 
-            <div class="col-12 col-lg-6">
-                <div class="ds-card h-100" style="background:var(--ds-gradient-soft);border-color:rgba(59,130,246,0.28);">
-                    <div class="d-flex align-items-center gap-2 mb-3">
-                        <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:40px;height:40px;">
-                            <i class="bi bi-clipboard2-check"></i>
-                        </span>
-                        <h5 class="fw-bold mb-0">@L["wizard.review.title"]</h5>
-                    </div>
-                    <dl class="row mb-0 small g-2">
-                        <dt class="col-5 text-muted">@L["wizard.review.project"]</dt>
-                        <dd class="col-7 fw-semibold" id="ds-rev-project">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.jobName"]</dt>
-                        <dd class="col-7 fw-semibold" id="ds-rev-jobname">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.topic"]</dt>
-                        <dd class="col-7" id="ds-rev-topic">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.columns"]</dt>
-                        <dd class="col-7 font-monospace" id="ds-rev-columns">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.sources"]</dt>
-                        <dd class="col-7 fw-semibold" id="ds-rev-urls">0</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.autoDiscover"]</dt>
-                        <dd class="col-7" id="ds-rev-autodiscover">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.maxSources"]</dt>
-                        <dd class="col-7" id="ds-rev-limits-scope">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.duration"]</dt>
-                        <dd class="col-7" id="ds-rev-duration">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.formats"]</dt>
-                        <dd class="col-7" id="ds-rev-formats">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.aiFirecrawl"]</dt>
-                        <dd class="col-7" id="ds-rev-ai">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.limits"]</dt>
-                        <dd class="col-7" id="ds-rev-concurrency">—</dd>
-
-                        <dt class="col-5 text-muted">@L["wizard.review.export"]</dt>
-                        <dd class="col-7" id="ds-rev-export">—</dd>
-                    </dl>
-                </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                <a href="/Discovery" class="ds-btn-soft text-decoration-none">
+                    <i class="bi bi-compass"></i><span>Önce manuel keşfet &amp; linklere bak</span>
+                </a>
+                <button type="submit" class="ds-btn-gradient px-5 py-2 fs-6">
+                    <i class="bi bi-rocket-takeoff-fill"></i>
+                    <span>Araştırmayı Başlat</span>
+                </button>
             </div>
         </div>
-    </div>
 
-    <!-- Wizard Navigation Footer -->
-    <div class="ds-card p-3 d-flex align-items-center justify-content-between">
-        <button type="button" id="ds-wizard-prev" class="ds-btn-soft" disabled>
-            <i class="bi bi-arrow-left"></i>
-            <span>@L["common.back"]</span>
-        </button>
-        <div class="d-flex gap-2">
-            <a href="/Projects" class="ds-btn-soft text-decoration-none">@L["common.cancel"]</a>
-            <button type="button" id="ds-wizard-next" class="ds-btn-gradient">
-                <span>@L["common.next"]</span>
-                <i class="bi bi-arrow-right"></i>
-            </button>
-            <button type="submit" id="ds-wizard-submit" class="ds-btn-gradient d-none">
-                <i class="bi bi-rocket-takeoff"></i>
-                <span>@L["wizard.launch"]</span>
-            </button>
+        <!-- Side Explanation Card -->
+        <div class="col-12 col-xl-4">
+            <div class="ds-card p-4" style="background:var(--ds-gradient-soft);border:1px solid rgba(59,130,246,0.22);">
+                <h6 class="fw-bold mb-3"><i class="bi bi-lightbulb text-primary me-1"></i> Araştırma Nasıl Çalışır?</h6>
+                <ul class="small text-muted d-flex flex-column gap-2 ps-3 mb-0">
+                    <li>Konunuza uygun birden fazla veri seti açık platformlardan ve webden otomatik bulunur.</li>
+                    <li>Her veri seti <strong>kendi sütunları ve satırlarıyla ayrı ayrı</strong> saklanır; birbirine karışmaz.</li>
+                    <li>Her veri seti için otomatik olarak <strong>Neden tercih edilmeli?, Artıları / Eksileri, Veri çeşitliliği</strong> ve <strong>Makine Öğrenmesi mi / Derin Öğrenme mi?</strong> analizi çıkarılır.</li>
+                    <li>Orijinal web kaynağına her zaman tıklayıp kendiniz de bakabilirsiniz.</li>
+                    <li>İstediğiniz veri setini tek tıkla <strong>CSV İndir</strong> diyerek alabilir, beğenmediklerinizi tek tıkla <strong>Sil</strong>ebilirsiniz.</li>
+                </ul>
+            </div>
         </div>
     </div>
 </form>
 
-<!-- Import Schema JSON Modal -->
-<div class="modal fade" id="ds-schema-import-modal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content" style="border-radius:20px;">
-            <div class="modal-header border-0">
-                <h5 class="modal-title fw-bold">@L["wizard.schema.importTitle"]</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body pt-0">
-                <input type="file" accept=".json" class="form-control form-control-sm mb-2" data-cd-import-file />
-                <textarea class="form-control font-monospace small" rows="8" data-cd-import-text placeholder="@L["wizard.schema.importPlaceholder"]"></textarea>
-                <div class="text-danger small mt-2 d-none" data-cd-import-error></div>
-            </div>
-            <div class="modal-footer border-0">
-                <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
-                <button type="button" class="ds-btn-gradient" data-cd-import-apply>@L["wizard.schema.importApply"]</button>
-            </div>
-        </div>
-    </div>
-</div>
-
 @section Scripts {
-    <script src="~/js/wizard.js" asp-append-version="true"></script>
     <script>
-        window.DSWizard.init({
-            formId: 'ds-wizard-form',
-            templates: @Html.Raw(templatesJson),
-            projectSchemas: @Html.Raw(projectSchemasJson),
-            designerI18n: {
-                colName: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.colName"].Value)),
-                displayName: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.displayName"].Value)),
-                dataType: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.dataType"].Value)),
-                required: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.required"].Value)),
-                descriptionPlaceholder: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.descriptionPlaceholder"].Value)),
-                advanced: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.advanced"].Value)),
-                selector: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.selector"].Value)),
-                selectorPlaceholder: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.selectorPlaceholder"].Value)),
-                allowedValues: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.allowedValues"].Value)),
-                allowedValuesPlaceholder: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.allowedValuesPlaceholder"].Value)),
-                moveUp: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.moveUp"].Value)),
-                moveDown: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.moveDown"].Value)),
-                duplicate: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.duplicate"].Value)),
-                remove: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.remove"].Value)),
-                drag: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.drag"].Value)),
-                errRequired: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errRequired"].Value)),
-                errPattern: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errPattern"].Value)),
-                errDuplicate: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errDuplicate"].Value)),
-                errAtLeastOne: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errAtLeastOne"].Value)),
-                importInvalid: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.importInvalid"].Value)),
-                typeLabels: {
-                    Text: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Text"].Value)),
-                    Integer: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Integer"].Value)),
-                    Decimal: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Decimal"].Value)),
-                    Boolean: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Boolean"].Value)),
-                    Date: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Date"].Value)),
-                    Url: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Url"].Value)),
-                    Email: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Email"].Value)),
-                    Category: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Category"].Value))
-                }
-            },
-            reviewI18n: {
-                newProjectSuffix: @Html.Raw(JsonSerializer.Serialize(L["wizard.review.newProjectSuffix"].Value)),
-                unlimited: @Html.Raw(JsonSerializer.Serialize(L["wizard.review.unlimited"].Value)),
-                none: @Html.Raw(JsonSerializer.Serialize(L["wizard.review.none"].Value)),
-                yes: @Html.Raw(JsonSerializer.Serialize(L["common.yes"].Value)),
-                no: @Html.Raw(JsonSerializer.Serialize(L["common.no"].Value))
+        (function () {
+            const modeExisting = document.getElementById('modeExisting');
+            const modeNew = document.getElementById('modeNew');
+            const existingWrap = document.getElementById('ds-project-existing-wrap');
+            const newWrap = document.getElementById('ds-project-new-wrap');
+            const projSelect = document.getElementById('ProjectId');
+            const topicInput = document.getElementById('Topic');
+            const targetInput = document.getElementById('TargetDatasetCount');
+            const customDurWrap = document.getElementById('ds-custom-duration-wrap');
+
+            function syncProjectMode() {
+                const isNew = modeNew && modeNew.checked;
+                existingWrap?.classList.toggle('d-none', !!isNew);
+                newWrap?.classList.toggle('d-none', !isNew);
             }
-        });
+            modeExisting?.addEventListener('change', syncProjectMode);
+            modeNew?.addEventListener('change', syncProjectMode);
+            syncProjectMode();
+
+            projSelect?.addEventListener('change', () => {
+                const opt = projSelect.options[projSelect.selectedIndex];
+                if (opt && opt.dataset.topic && topicInput && !topicInput.value.trim()) {
+                    topicInput.value = opt.dataset.topic;
+                }
+            });
+
+            document.querySelectorAll('[data-target-preset]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (targetInput) targetInput.value = btn.dataset.targetPreset;
+                    document.querySelectorAll('[data-target-preset]').forEach(b => b.classList.remove('active', 'border-primary', 'text-primary', 'fw-bold'));
+                    btn.classList.add('active', 'border-primary', 'text-primary', 'fw-bold');
+                });
+            });
+
+            function syncDuration() {
+                const customRadio = document.getElementById('dur-custom');
+                customDurWrap?.classList.toggle('d-none', !(customRadio && customRadio.checked));
+            }
+            document.querySelectorAll('input[name="DurationPreset"]').forEach(r => r.addEventListener('change', syncDuration));
+            syncDuration();
+        })();
     </script>
 }

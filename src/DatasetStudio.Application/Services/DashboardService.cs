@@ -48,10 +48,15 @@ public sealed class DashboardService : IDashboardService
         Guid? ownerFilter = _currentUser.IsAdmin ? null : userResult.Value;
         const int days = 14;
 
-        var totalDatasets = await _projects.CountAsync(ownerFilter, includeArchived: false, ct: ct);
+        var completedSources = await _sources.ListCompletedDatasetsAsync(ownerFilter, projectId: null, ct);
+        var projects = await _projects.ListAsync(ownerFilter, includeArchived: false, ct: ct);
+
+        // Count ACTUAL collected/added dataset tables (e.g. 3 collected datasets under 1 project => 3, NOT 1!)
         var totalRecords = await _records.CountAsync(ownerFilter, ct: ct);
+        var totalDatasets = completedSources.Count;
         var runningJobs = await _jobs.CountByStatusAsync(ownerFilter, ResearchJobStatus.Running, ct);
-        var totalSources = await _sources.CountAsync(ownerFilter, ct: ct);
+        // Source count & distributions reflect ONLY the added dataset tables (never skipped/failed/unadded URLs!)
+        var totalSources = completedSources.Count;
 
         var recByDayRaw = await _records.CountByDayAsync(ownerFilter, days, ct);
         var allRecentJobs = await _jobs.ListAsync(ownerFilter, limit: 500, ct: ct);
@@ -75,10 +80,29 @@ public sealed class DashboardService : IDashboardService
             jobsByDay.Add(new DailyCountDto(key, jobsByDayMap.TryGetValue(d, out var jc) ? jc : 0));
         }
 
-        var byMethod = (await _sources.CountByDiscoveryMethodAsync(ownerFilter, ct))
-            .ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
-        var byFormat = (await _sources.CountByDocumentKindAsync(ownerFilter, ct))
-            .ToDictionary(kv => kv.Key.ToString(), kv => kv.Value);
+        var byMethod = completedSources
+            .GroupBy(s => s.DiscoveryMethod.ToString())
+            .ToDictionary(g => g.Key, g => g.Count());
+        var byFormat = completedSources
+            .GroupBy(s => s.DocumentKind.ToString())
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        var recentCollected = completedSources
+            .Take(10)
+            .Select(s => new CollectedDatasetBriefDto(
+                s.Id,
+                s.ProjectId,
+                s.Project?.Name ?? "Project",
+                string.IsNullOrWhiteSpace(s.Title)
+                    ? (!string.IsNullOrWhiteSpace(s.OriginalFileName) ? Path.GetFileNameWithoutExtension(s.OriginalFileName) : s.Domain)
+                    : s.Title!,
+                s.Url,
+                s.Domain,
+                s.DiscoveryMethod.ToString(),
+                s.DocumentKind.ToString().ToUpperInvariant(),
+                s.RecordCount,
+                s.CreatedAt))
+            .ToList();
 
         var recentLogs = (await _auditLogs.ListRecentAsync(ownerFilter, 10, ct))
             .Select(ServiceHelpers.ToAuditDto)
@@ -92,7 +116,6 @@ public sealed class DashboardService : IDashboardService
             .Select(j => ServiceHelpers.ToSummaryDto(j, j.Project?.Name ?? "Project"))
             .ToList();
 
-        var projects = await _projects.ListAsync(ownerFilter, includeArchived: false, ct: ct);
         var recentProjects = new List<ProjectSummaryDto>();
         foreach (var p in projects.OrderByDescending(p => p.UpdatedAt).Take(6))
         {
@@ -129,6 +152,7 @@ public sealed class DashboardService : IDashboardService
             byFormat,
             recentLogs,
             activeJobs,
-            recentProjects));
+            recentProjects,
+            recentCollected));
     }
 }

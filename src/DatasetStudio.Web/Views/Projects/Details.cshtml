@@ -4,15 +4,19 @@
     var project = Model.Project;
     ViewData["Title"] = project?.Name ?? L["projects.title"].Value;
     var activeTab = Model.ActiveTab;
-
-    string FormatBytes(long bytes)
+    if (activeTab is not ("overview" or "jobs" or "activity"))
     {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-        return $"{bytes / (1024.0 * 1024.0):F2} MB";
+        activeTab = "overview";
     }
 
-    var templatesJson = JsonSerializer.Serialize(SchemaTemplates.GetAll(), DatasetStudio.Domain.ValueObjects.ResearchOptions.JsonOptions);
+    string ParadigmBadge(string paradigm) => paradigm switch
+    {
+        "DeepLearning" => "ds-badge-purple",
+        "HybridMlAndDl" => "ds-badge-cyan",
+        _ => "ds-badge-blue"
+    };
+
+    string ScoreBadge(double score) => score >= 80 ? "ds-badge-emerald" : score >= 60 ? "ds-badge-amber" : "ds-badge-rose";
 }
 
 @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage) || project is null)
@@ -50,38 +54,29 @@ else
             <button type="button" class="ds-btn-soft" data-bs-toggle="modal" data-bs-target="#ds-edit-project-modal">
                 <i class="bi bi-pencil"></i><span>@L["common.edit"]</span>
             </button>
-            <form asp-action="ToggleArchive" asp-route-id="@project.Id" method="post" class="m-0">
-                @Html.AntiForgeryToken()
-                <input type="hidden" name="archive" value="@((!project.IsArchived).ToString().ToLowerInvariant())" />
-                <input type="hidden" name="returnTo" value="details" />
-                <button type="submit" class="ds-btn-soft">
-                    <i class="bi @(project.IsArchived ? "bi-arrow-counterclockwise" : "bi-archive")"></i>
-                    <span>@(project.IsArchived ? L["projects.action.restore"] : L["projects.action.archive"])</span>
-                </button>
-            </form>
+            <a href="/Quality?projectId=@project.Id" class="ds-btn-soft text-decoration-none">
+                <i class="bi bi-shield-check"></i><span>Uygunluk &amp; ML/DL</span>
+            </a>
             <form asp-action="Delete" asp-route-id="@project.Id" method="post" class="m-0" id="ds-delete-project-form">
                 @Html.AntiForgeryToken()
                 <button type="submit" class="ds-btn-soft text-danger">
                     <i class="bi bi-trash3"></i><span>@L["projects.action.delete"]</span>
                 </button>
             </form>
-            <a href="/ResearchJobs/New?projectId=@project.Id" class="ds-btn-gradient text-decoration-none">
-                <i class="bi bi-plus-lg"></i><span>@L["projects.action.newResearch"]</span>
+            <a href="/ResearchJobs/New?projectId=@project.Id&topic=@Uri.EscapeDataString(project.Topic ?? "")" class="ds-btn-gradient text-decoration-none">
+                <i class="bi bi-plus-lg"></i><span>Bu Projede Yeni Araştırma</span>
             </a>
         </div>
     </div>
 
-    <!-- Navigation Tabs -->
+    <!-- Clean MVP Tabs -->
     <ul class="nav nav-pills gap-2 mb-4 flex-nowrap overflow-auto pb-1" role="tablist">
         @{
-            var tabs = new (string Id, string Icon, string LabelKey, string? Badge)[]
+            var tabs = new (string Id, string Icon, string Label, string? Badge)[]
             {
-                ("overview", "bi-grid", "projects.tabs.overview", null),
-                ("schema", "bi-diagram-3", "projects.tabs.schema", project.Columns.Count.ToString()),
-                ("jobs", "bi-cpu", "projects.tabs.jobs", Model.Jobs.Count.ToString()),
-                ("versions", "bi-layers", "projects.tabs.versions", Model.Versions.Count.ToString()),
-                ("exports", "bi-download", "projects.tabs.exports", Model.Exports.Count.ToString()),
-                ("activity", "bi-clock-history", "projects.tabs.activity", Model.Activity.Count.ToString())
+                ("overview", "bi-database-check", "Toplanan Veri Setleri", Model.CollectedDatasets.Count.ToString()),
+                ("jobs", "bi-cpu", L["projects.tabs.jobs"].Value, Model.Jobs.Count.ToString()),
+                ("activity", "bi-clock-history", L["projects.tabs.activity"].Value, Model.Activity.Count.ToString())
             };
         }
         @foreach (var t in tabs)
@@ -92,7 +87,7 @@ else
                    style="@(isActive ? "background:var(--ds-gradient);color:#fff;" : "background:var(--ds-surface);color:var(--ds-text-secondary);border:1px solid var(--ds-border);")"
                    href="/Projects/Details/@project.Id?tab=@t.Id">
                     <i class="bi @t.Icon"></i>
-                    <span>@L[t.LabelKey]</span>
+                    <span>@t.Label</span>
                     @if (t.Badge is not null)
                     {
                         <span class="badge rounded-pill @(isActive ? "bg-white text-primary" : "bg-secondary-subtle text-secondary")">@t.Badge</span>
@@ -105,144 +100,178 @@ else
     @if (activeTab == "overview")
     {
         <div class="row g-3 mb-4">
-            <div class="col-12 col-sm-6 col-xl-3">
-                <partial name="_StatCard" model='(L["projects.metric.records"].Value, project.RecordCount.ToString("N0"), "bi-table", "blue", $"{project.RawRecordCount:N0} {L["projects.metric.rawRecords"].Value}")' />
+            <div class="col-6 col-xl-3">
+                <partial name="_StatCard" model='("Toplanan Veri Seti", Model.CollectedDatasets.Count.ToString("N0"), "bi-database-check", "blue", "Tek tek incelenebilir")' />
             </div>
-            <div class="col-12 col-sm-6 col-xl-3">
-                <partial name="_StatCard" model='(L["projects.metric.sources"].Value, project.SourceCount.ToString("N0"), "bi-globe2", "cyan", $"{project.JobCount} {L["projects.metric.jobs"].Value}")' />
+            <div class="col-6 col-xl-3">
+                <partial name="_StatCard" model='("Toplam Kayıt", project.RecordCount.ToString("N0"), "bi-table", "cyan", $"{Model.CollectedDatasets.Sum(d => d.Columns.Count)} toplam sütun")' />
             </div>
-            <div class="col-12 col-sm-6 col-xl-3">
-                <partial name="_StatCard" model='(L["projects.metric.versions"].Value, project.VersionCount.ToString("N0"), "bi-layers", "purple", $"{project.ExportCount} {L["projects.metric.exports"].Value}")' />
+            <div class="col-6 col-xl-3">
+                <partial name="_StatCard" model='("Araştırma Sayısı", Model.Jobs.Count.ToString("N0"), "bi-cpu", "purple", $"{Model.Jobs.Count(j => j.Status == ResearchJobStatus.Completed)} tamamlandı")' />
             </div>
-            <div class="col-12 col-sm-6 col-xl-3">
-                <partial name="_StatCard" model='(L["projects.overview.schemaVersion"].Value, $"v{project.CurrentSchemaVersion}", "bi-diagram-3", "emerald", $"{project.Columns.Count} {L["projects.metric.columns"].Value}")' />
+            <div class="col-6 col-xl-3">
+                @{
+                    var topScore = Model.CollectedDatasets.Count > 0 ? Model.CollectedDatasets.Max(d => d.Suitability.SuitabilityScore).ToString("0.0") : "—";
+                }
+                <partial name="_StatCard" model='("En Yüksek Uygunluk", topScore, "bi-award", "emerald", "ML / DL puanı")' />
             </div>
         </div>
 
-        <div class="row g-3">
-            <div class="col-12 col-lg-7">
-                <div class="ds-card h-100">
-                    <h5 class="fw-bold mb-3">@L["projects.overview.quickActions"]</h5>
-                    <div class="row g-2">
-                        <div class="col-12 col-sm-6">
-                            <a href="/Datasets?projectId=@project.Id" class="ds-card ds-card-hover p-3 d-flex align-items-center gap-3 text-decoration-none h-100" style="background:var(--ds-surface-subtle);">
-                                <span class="ds-kpi-icon ds-kpi-icon-blue"><i class="bi bi-table"></i></span>
-                                <span class="fw-semibold small" style="color:var(--ds-text);">@L["projects.overview.openDataset"]</span>
-                            </a>
-                        </div>
-                        <div class="col-12 col-sm-6">
-                            <a href="/Cleaning?projectId=@project.Id" class="ds-card ds-card-hover p-3 d-flex align-items-center gap-3 text-decoration-none h-100" style="background:var(--ds-surface-subtle);">
-                                <span class="ds-kpi-icon ds-kpi-icon-purple"><i class="bi bi-funnel"></i></span>
-                                <span class="fw-semibold small" style="color:var(--ds-text);">@L["projects.overview.openCleaning"]</span>
-                            </a>
-                        </div>
-                        <div class="col-12 col-sm-6">
-                            <a href="/Quality?projectId=@project.Id" class="ds-card ds-card-hover p-3 d-flex align-items-center gap-3 text-decoration-none h-100" style="background:var(--ds-surface-subtle);">
-                                <span class="ds-kpi-icon ds-kpi-icon-emerald"><i class="bi bi-shield-check"></i></span>
-                                <span class="fw-semibold small" style="color:var(--ds-text);">@L["projects.overview.openQuality"]</span>
-                            </a>
-                        </div>
-                        <div class="col-12 col-sm-6">
-                            <a href="/Discovery?projectId=@project.Id&topic=@Uri.EscapeDataString(project.Topic ?? "")" class="ds-card ds-card-hover p-3 d-flex align-items-center gap-3 text-decoration-none h-100" style="background:var(--ds-surface-subtle);">
-                                <span class="ds-kpi-icon ds-kpi-icon-cyan"><i class="bi bi-compass"></i></span>
-                                <span class="fw-semibold small" style="color:var(--ds-text);">@L["projects.overview.openDiscovery"]</span>
-                            </a>
-                        </div>
-                    </div>
-                </div>
+        @if (Model.CollectedDatasets.Count == 0)
+        {
+            <div class="ds-card mb-4">
+                <partial name="_EmptyState" model='("Bu projede henüz toplanmış veri seti yok", "Yeni bir araştırma başlatarak açık veri platformlarından ve webden otomatik olarak birden fazla veri seti toplayabilirsiniz.", "bi-compass", "Bu Projede Araştırma Başlat", $"/ResearchJobs/New?projectId={project.Id}&topic={Uri.EscapeDataString(project.Topic ?? "")}")' />
             </div>
-            <div class="col-12 col-lg-5">
-                <div class="ds-card h-100">
-                    <h5 class="fw-bold mb-3">@L["projects.overview.summary"]</h5>
-                    <dl class="row mb-0 small g-2">
-                        <dt class="col-5 text-muted">@L["projects.field.topic"]</dt>
-                        <dd class="col-7 mb-0 fw-medium">@(project.Topic ?? "—")</dd>
-                        <dt class="col-5 text-muted">@L["projects.overview.schemaVersion"]</dt>
-                        <dd class="col-7 mb-0 fw-medium">v@(project.CurrentSchemaVersion) (@project.Columns.Count @L["projects.metric.columns"])</dd>
-                        <dt class="col-5 text-muted">@L["projects.createdLabel"]</dt>
-                        <dd class="col-7 mb-0">@project.CreatedAt.ToLocalTime().ToString("g")</dd>
-                        <dt class="col-5 text-muted">@L["projects.updatedLabel"]</dt>
-                        <dd class="col-7 mb-0">@project.UpdatedAt.ToLocalTime().ToString("g")</dd>
-                    </dl>
-                </div>
-            </div>
-        </div>
-    }
-    else if (activeTab == "schema")
-    {
-        <div class="ds-card" id="ds-project-schema-designer">
-            <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3">
-                <div>
-                    <h5 class="fw-bold mb-1">@L["projects.schema.title"]</h5>
-                    <div class="small text-muted">@L["projects.schema.subtitle"]</div>
-                </div>
-                <span class="ds-badge ds-badge-blue" id="ds-schema-version-badge">
-                    @L["projects.schema.currentVersion"]: v@(project.CurrentSchemaVersion)
-                </span>
-            </div>
-
+        }
+        else
+        {
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-                <div class="d-flex flex-wrap align-items-center gap-2">
-                    <span class="small fw-semibold text-muted me-1">@L["wizard.schema.templates"]:</span>
-                    <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="products">@L["wizard.schema.template.products"]</button>
-                    <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="articles">@L["wizard.schema.template.articles"]</button>
-                    <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="companies">@L["wizard.schema.template.companies"]</button>
-                    <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-template="jobs">@L["wizard.schema.template.jobs"]</button>
-                </div>
-                <div class="d-flex flex-wrap gap-2">
-                    <button type="button" class="ds-btn-soft py-1 px-2 small" data-bs-toggle="modal" data-bs-target="#ds-proj-schema-import-modal">
-                        <i class="bi bi-upload"></i><span>@L["wizard.schema.importJson"]</span>
-                    </button>
-                    <button type="button" class="ds-btn-soft py-1 px-2 small" data-cd-export>
-                        <i class="bi bi-download"></i><span>@L["wizard.schema.exportJson"]</span>
-                    </button>
-                    <button type="button" class="ds-btn-soft py-1 px-3 small" data-cd-add>
-                        <i class="bi bi-plus-lg"></i><span>@L["wizard.schema.addColumn"]</span>
-                    </button>
+                <h5 class="fw-bold mb-0">Toplanan Veri Setleri (@Model.CollectedDatasets.Count)</h5>
+                <div class="d-flex gap-2">
+                    <a href="/Discovery?projectId=@project.Id&topic=@Uri.EscapeDataString(project.Topic ?? "")" class="ds-btn-soft py-1 px-3 small text-decoration-none">
+                        <i class="bi bi-compass"></i><span>Web &amp; Katalogdan Keşfet</span>
+                    </a>
+                    <a href="/Quality?projectId=@project.Id" class="ds-btn-soft py-1 px-3 small text-decoration-none">
+                        <i class="bi bi-bar-chart-line"></i><span>Karşılaştır &amp; ML/DL Analizi</span>
+                    </a>
                 </div>
             </div>
 
-            <div class="alert alert-danger py-2 small d-none" data-cd-error-summary></div>
-            <div data-cd-rows></div>
-            <div class="text-center text-muted py-4 small d-none" data-cd-empty>@L["wizard.schema.empty"]</div>
+            <div class="row g-3 mb-4">
+                @foreach (var ds in Model.CollectedDatasets)
+                {
+                    var suit = ds.Suitability;
+                    <div class="col-12 col-xl-6">
+                        <div class="ds-card ds-card-hover h-100 d-flex flex-column gap-3">
+                            <div class="d-flex align-items-start justify-content-between gap-2">
+                                <div class="min-w-0">
+                                    <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                        <span class="ds-badge ds-badge-slate">@ds.Source.DiscoveryMethod</span>
+                                        <span class="ds-badge ds-badge-slate">@ds.Source.DocumentKind.ToString().ToUpperInvariant()</span>
+                                        <span class="ds-badge @ParadigmBadge(suit.PrimaryParadigm)">@suit.PrimaryParadigmTitle</span>
+                                        <span class="ds-badge @ScoreBadge(suit.SuitabilityScore)">@suit.SuitabilityScore.ToString("0.0") / 100</span>
+                                    </div>
+                                    <h6 class="fw-bold mb-1 text-truncate" title="@suit.Title">@suit.Title</h6>
+                                    <a href="@ds.Source.Url" target="_blank" rel="noopener noreferrer" class="small text-muted text-decoration-none d-inline-flex align-items-center gap-1">
+                                        <i class="bi bi-box-arrow-up-right"></i>
+                                        <span class="text-truncate" style="max-width:340px;">@ds.Source.Domain — Kaynağa Git</span>
+                                    </a>
+                                </div>
+                            </div>
 
-            <input type="hidden" id="ds-proj-columns-json" value="@Model.ColumnsJson" />
+                            <div class="row g-2 text-center">
+                                <div class="col-3">
+                                    <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                        <div class="fw-bold small">@ds.Source.RecordCount.ToString("N0")</div>
+                                        <div class="text-muted" style="font-size:0.68rem;">Kayıt</div>
+                                    </div>
+                                </div>
+                                <div class="col-3">
+                                    <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                        <div class="fw-bold small">@ds.Columns.Count</div>
+                                        <div class="text-muted" style="font-size:0.68rem;">Sütun</div>
+                                    </div>
+                                </div>
+                                <div class="col-3">
+                                    <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                        <div class="fw-bold small">%@suit.CompletenessPercent.ToString("0.0")</div>
+                                        <div class="text-muted" style="font-size:0.68rem;">Doluluk</div>
+                                    </div>
+                                </div>
+                                <div class="col-3">
+                                    <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                        <div class="fw-bold small">@suit.DiversityScore.ToString("0")/100</div>
+                                        <div class="text-muted" style="font-size:0.68rem;">Çeşitlilik</div>
+                                    </div>
+                                </div>
+                            </div>
 
-            <div class="d-flex justify-content-end mt-3 pt-3 border-top" style="border-color:var(--ds-border)!important;">
-                <button type="button" class="ds-btn-gradient" id="ds-save-schema-btn">
-                    <i class="bi bi-check2-circle"></i>
-                    <span>@L["projects.schema.saveVersion"]</span>
-                </button>
+                            <p class="small mb-0" style="color:var(--ds-text-secondary);">@suit.WhyChoose</p>
+
+                            <div class="d-flex flex-wrap gap-1">
+                                @foreach (var m in suit.RecommendedModels.Take(4))
+                                {
+                                    <span class="ds-badge ds-badge-slate" style="font-size:0.7rem;">@m</span>
+                                }
+                            </div>
+
+                            <div class="mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2" style="border-color:var(--ds-border)!important;">
+                                <div class="d-flex flex-wrap gap-2">
+                                    <a href="/Datasets/Details/@project.Id?sourceId=@ds.SourceId" class="ds-btn-gradient py-1 px-3 small text-decoration-none">
+                                        <i class="bi bi-table"></i><span>Tabloyu İncele</span>
+                                    </a>
+                                    <a href="/Quality?projectId=@project.Id#source-@ds.SourceId" class="ds-btn-soft py-1 px-2 small text-decoration-none">
+                                        <i class="bi bi-shield-check"></i><span>Artı / Eksi</span>
+                                    </a>
+                                    <a href="/Datasets/DownloadCsv/@project.Id?sourceId=@ds.SourceId" class="ds-btn-soft py-1 px-2 small text-decoration-none">
+                                        <i class="bi bi-download"></i><span>CSV İndir</span>
+                                    </a>
+                                </div>
+                                <form method="post" action="/Datasets/DeleteSource/@ds.SourceId" class="m-0" data-ds-confirm-delete-source="@suit.Title">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="returnUrl" value="/Projects/Details/@project.Id" />
+                                    <button type="submit" class="ds-btn-soft py-1 px-2 small text-danger" title="Bu veri setini sil">
+                                        <i class="bi bi-trash3"></i><span>Sil</span>
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                }
             </div>
-        </div>
+        }
 
-        <!-- Import JSON Modal -->
-        <div class="modal fade" id="ds-proj-schema-import-modal" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered">
-                <div class="modal-content" style="border-radius:20px;">
-                    <div class="modal-header border-0">
-                        <h5 class="modal-title fw-bold">@L["wizard.schema.importTitle"]</h5>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                    </div>
-                    <div class="modal-body pt-0">
-                        <input type="file" accept=".json" class="form-control form-control-sm mb-2" data-cd-import-file />
-                        <textarea class="form-control font-monospace small" rows="8" data-cd-import-text placeholder="@L["wizard.schema.importPlaceholder"]"></textarea>
-                        <div class="text-danger small mt-2 d-none" data-cd-import-error></div>
-                    </div>
-                    <div class="modal-footer border-0">
-                        <button type="button" class="ds-btn-soft" data-bs-dismiss="modal">@L["common.cancel"]</button>
-                        <button type="button" class="ds-btn-gradient" data-cd-import-apply>@L["wizard.schema.importApply"]</button>
-                    </div>
+        @if (Model.Jobs.Count > 0)
+        {
+            <div class="ds-card">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <h5 class="fw-bold mb-0">Bu Projedeki Araştırmalar (@Model.Jobs.Count)</h5>
+                    <a href="/ResearchJobs/New?projectId=@project.Id&topic=@Uri.EscapeDataString(project.Topic ?? "")" class="small text-decoration-none">
+                        <i class="bi bi-plus-circle me-1"></i>Yeni Araştırma Başlat
+                    </a>
+                </div>
+                <div class="ds-table-wrap">
+                    <table class="ds-table">
+                        <thead>
+                            <tr>
+                                <th>@L["projects.jobs.colName"]</th>
+                                <th>@L["common.status"]</th>
+                                <th class="text-end">Toplanan</th>
+                                <th class="text-end">@L["projects.jobs.colRecords"]</th>
+                                <th>@L["projects.jobs.colStarted"]</th>
+                                <th class="text-end">@L["common.actions"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var job in Model.Jobs.Take(10))
+                            {
+                                <tr>
+                                    <td class="fw-semibold">
+                                        <a href="/ResearchJobs/Details/@job.Id" class="text-decoration-none">@job.Name</a>
+                                    </td>
+                                    <td><partial name="_StatusBadge" model="job.Status" /></td>
+                                    <td class="text-end">@job.SucceededCount veri seti</td>
+                                    <td class="text-end fw-semibold">@job.RecordCount.ToString("N0")</td>
+                                    <td class="small text-muted">@job.CreatedAt.ToLocalTime().ToString("g")</td>
+                                    <td class="text-end">
+                                        <a href="/ResearchJobs/Details/@job.Id" class="ds-btn-soft py-1 px-2 small text-decoration-none">
+                                            @L["projects.jobs.viewDetails"]
+                                        </a>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
                 </div>
             </div>
-        </div>
+        }
     }
     else if (activeTab == "jobs")
     {
         if (Model.Jobs.Count == 0)
         {
             <div class="ds-card">
-                <partial name="_EmptyState" model='(L["projects.jobs.emptyTitle"].Value, L["projects.jobs.emptyDesc"].Value, "bi-cpu", L["projects.action.newResearch"].Value, $"/ResearchJobs/New?projectId={project.Id}")' />
+                <partial name="_EmptyState" model='(L["projects.jobs.emptyTitle"].Value, L["projects.jobs.emptyDesc"].Value, "bi-cpu", "Bu Projede Araştırma Başlat", $"/ResearchJobs/New?projectId={project.Id}")' />
             </div>
         }
         else
@@ -252,9 +281,9 @@ else
                     <thead>
                         <tr>
                             <th>@L["projects.jobs.colName"]</th>
-                            <th>@L["projects.jobs.colKind"]</th>
                             <th>@L["common.status"]</th>
                             <th style="min-width:160px;">@L["projects.jobs.colProgress"]</th>
+                            <th class="text-end">Veri Seti</th>
                             <th class="text-end">@L["projects.jobs.colRecords"]</th>
                             <th>@L["projects.jobs.colStarted"]</th>
                             <th class="text-end">@L["common.actions"]</th>
@@ -268,7 +297,6 @@ else
                                 <td class="fw-semibold">
                                     <a href="/ResearchJobs/Details/@job.Id" class="text-decoration-none">@job.Name</a>
                                 </td>
-                                <td><span class="ds-badge ds-badge-slate">@job.Kind</span></td>
                                 <td><partial name="_StatusBadge" model="job.Status" /></td>
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
@@ -278,6 +306,7 @@ else
                                         <span class="small text-muted">@pct.ToString("0")%</span>
                                     </div>
                                 </td>
+                                <td class="text-end">@job.SucceededCount</td>
                                 <td class="text-end fw-semibold">@job.RecordCount.ToString("N0")</td>
                                 <td class="small text-muted">@job.CreatedAt.ToLocalTime().ToString("g")</td>
                                 <td class="text-end">
@@ -285,78 +314,6 @@ else
                                         @L["projects.jobs.viewDetails"]
                                     </a>
                                 </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    }
-    else if (activeTab == "versions")
-    {
-        if (Model.Versions.Count == 0)
-        {
-            <div class="ds-card">
-                <partial name="_EmptyState" model='(L["projects.versions.emptyTitle"].Value, L["projects.versions.emptyDesc"].Value, (string?)"bi-layers", (string?)null, (string?)null)' />
-            </div>
-        }
-        else
-        {
-            <div class="ds-table-wrap">
-                <table class="ds-table">
-                    <thead>
-                        <tr>
-                            <th>@L["projects.versions.colNumber"]</th>
-                            <th>@L["projects.versions.colNote"]</th>
-                            <th class="text-end">@L["projects.versions.colRecords"]</th>
-                            <th>@L["projects.versions.colCreated"]</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var v in Model.Versions)
-                        {
-                            <tr>
-                                <td><span class="ds-badge ds-badge-purple">v@(v.Number)</span></td>
-                                <td>@(string.IsNullOrWhiteSpace(v.Note) ? "—" : v.Note)</td>
-                                <td class="text-end fw-semibold">@v.RecordCount.ToString("N0")</td>
-                                <td class="small text-muted">@v.CreatedAt.ToLocalTime().ToString("g")</td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-    }
-    else if (activeTab == "exports")
-    {
-        if (Model.Exports.Count == 0)
-        {
-            <div class="ds-card">
-                <partial name="_EmptyState" model='(L["projects.exports.emptyTitle"].Value, L["projects.exports.emptyDesc"].Value, (string?)"bi-download", (string?)null, (string?)null)' />
-            </div>
-        }
-        else
-        {
-            <div class="ds-table-wrap">
-                <table class="ds-table">
-                    <thead>
-                        <tr>
-                            <th>@L["projects.exports.colFormat"]</th>
-                            <th>@L["projects.exports.colSplit"]</th>
-                            <th class="text-end">@L["projects.exports.colSize"]</th>
-                            <th class="text-end">@L["projects.exports.colRecords"]</th>
-                            <th>@L["projects.exports.colCreated"]</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var e in Model.Exports)
-                        {
-                            <tr>
-                                <td><span class="ds-badge ds-badge-cyan">@e.Format</span></td>
-                                <td>@e.SplitMode</td>
-                                <td class="text-end">@FormatBytes(e.FileSize)</td>
-                                <td class="text-end fw-semibold">@e.RecordCount.ToString("N0")</td>
-                                <td class="small text-muted">@e.CreatedAt.ToLocalTime().ToString("g")</td>
                             </tr>
                         }
                     </tbody>
@@ -438,7 +395,6 @@ else
     </div>
 
     @section Scripts {
-        <script src="~/js/wizard.js" asp-append-version="true"></script>
         <script>
             (function () {
                 const delForm = document.getElementById('ds-delete-project-form');
@@ -458,75 +414,18 @@ else
                     });
                 }
 
-                const designerEl = document.getElementById('ds-project-schema-designer');
-                if (designerEl && window.DSColumnDesigner) {
-                    const designer = window.DSColumnDesigner.init({
-                        containerId: 'ds-project-schema-designer',
-                        hiddenInputId: 'ds-proj-columns-json',
-                        importModalId: 'ds-proj-schema-import-modal',
-                        templates: @Html.Raw(templatesJson),
-                        i18n: {
-                            colName: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.colName"].Value)),
-                            displayName: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.displayName"].Value)),
-                            dataType: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.dataType"].Value)),
-                            required: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.required"].Value)),
-                            descriptionPlaceholder: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.descriptionPlaceholder"].Value)),
-                            advanced: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.advanced"].Value)),
-                            selector: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.selector"].Value)),
-                            selectorPlaceholder: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.selectorPlaceholder"].Value)),
-                            allowedValues: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.allowedValues"].Value)),
-                            allowedValuesPlaceholder: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.allowedValuesPlaceholder"].Value)),
-                            moveUp: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.moveUp"].Value)),
-                            moveDown: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.moveDown"].Value)),
-                            duplicate: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.duplicate"].Value)),
-                            remove: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.remove"].Value)),
-                            drag: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.drag"].Value)),
-                            errRequired: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errRequired"].Value)),
-                            errPattern: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errPattern"].Value)),
-                            errDuplicate: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errDuplicate"].Value)),
-                            errAtLeastOne: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.errAtLeastOne"].Value)),
-                            importInvalid: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.importInvalid"].Value)),
-                            typeLabels: {
-                                Text: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Text"].Value)),
-                                Integer: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Integer"].Value)),
-                                Decimal: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Decimal"].Value)),
-                                Boolean: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Boolean"].Value)),
-                                Date: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Date"].Value)),
-                                Url: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Url"].Value)),
-                                Email: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Email"].Value)),
-                                Category: @Html.Raw(JsonSerializer.Serialize(L["wizard.schema.type.Category"].Value))
-                            }
-                        }
+                document.querySelectorAll('form[data-ds-confirm-delete-source]').forEach(form => {
+                    form.addEventListener('submit', async e => {
+                        e.preventDefault();
+                        const title = form.dataset.dsConfirmDeleteSource || '';
+                        const ok = await window.DS.confirm(
+                            'Veri Setini Sil',
+                            `"${title}" veri seti ve tüm kayıtları bu projeden silinecek. Diğer veri setleri etkilenmez.`,
+                            { confirmText: 'Sil', cancelText: 'İptal', danger: true }
+                        );
+                        if (ok) form.submit();
                     });
-
-                    const saveBtn = document.getElementById('ds-save-schema-btn');
-                    saveBtn?.addEventListener('click', async () => {
-                        const val = designer.validate();
-                        if (!val.valid) {
-                            window.DS.toast(@Html.Raw(JsonSerializer.Serialize(L["wizard.error.validation"].Value)), 'warning');
-                            return;
-                        }
-                        saveBtn.disabled = true;
-                        const orig = saveBtn.innerHTML;
-                        saveBtn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span>${@Html.Raw(JsonSerializer.Serialize(L["projects.schema.saving"].Value))}`;
-                        try {
-                            const res = await window.DS.fetchJson('/Projects/UpdateSchema/@project.Id', {
-                                method: 'POST',
-                                body: { columns: designer.getColumns() }
-                            });
-                            const badge = document.getElementById('ds-schema-version-badge');
-                            if (badge && res.version) {
-                                badge.textContent = `${@Html.Raw(JsonSerializer.Serialize(L["projects.schema.currentVersion"].Value))}: v${res.version}`;
-                            }
-                            window.DS.toast(res.message || @Html.Raw(JsonSerializer.Serialize(L["projects.toast.schemaSaved"].Value)), 'success');
-                        } catch (err) {
-                            window.DS.toast(err.message || @Html.Raw(JsonSerializer.Serialize(L["projects.error.schemaSave"].Value)), 'danger');
-                        } finally {
-                            saveBtn.disabled = false;
-                            saveBtn.innerHTML = orig;
-                        }
-                    });
-                }
+                });
             })();
         </script>
     }

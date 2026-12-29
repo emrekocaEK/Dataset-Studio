@@ -44,18 +44,27 @@ public sealed class DatasetsController : Controller
     }
 
     [HttpGet("/Datasets")]
-    public async Task<IActionResult> Index(CancellationToken ct)
+    public async Task<IActionResult> Index(Guid? projectId = null, CancellationToken ct = default)
     {
-        var result = await _datasetService.ListDatasetsAsync(ct);
-        var model = result.IsSuccess
-            ? new DatasetsIndexViewModel { Datasets = result.Value ?? [] }
-            : new DatasetsIndexViewModel { ErrorMessage = result.ErrorMessage ?? _localizer["datasets.index.loadError"].Value };
+        var listResult = await _datasetService.ListDatasetsAsync(ct);
+        var collectedResult = await _datasetService.ListCollectedDatasetsAsync(projectId, ct);
+        var projectsResult = await _projectService.ListAsync(includeArchived: false, ct: ct);
+
+        var model = listResult.IsSuccess
+            ? new DatasetsIndexViewModel
+            {
+                Datasets = listResult.Value ?? [],
+                CollectedDatasets = collectedResult.IsSuccess ? (collectedResult.Value ?? []) : [],
+                Projects = projectsResult.IsSuccess ? (projectsResult.Value ?? []) : [],
+                FilterProjectId = projectId
+            }
+            : new DatasetsIndexViewModel { ErrorMessage = listResult.ErrorMessage ?? _localizer["datasets.index.loadError"].Value };
 
         return View(model);
     }
 
     [HttpGet("/Datasets/Details/{id:guid}")]
-    public async Task<IActionResult> Details(Guid id, string? tab = null, bool openExport = false, CancellationToken ct = default)
+    public async Task<IActionResult> Details(Guid id, Guid? sourceId = null, string? tab = null, bool openExport = false, CancellationToken ct = default)
     {
         var projectResult = await _projectService.GetDetailAsync(id, ct);
         if (projectResult.IsFailure || projectResult.Value is null)
@@ -70,6 +79,17 @@ public sealed class DatasetsController : Controller
             });
         }
 
+        var collectedResult = await _datasetService.ListCollectedDatasetsAsync(id, ct);
+        var collected = collectedResult.IsSuccess ? (collectedResult.Value ?? []) : [];
+
+        CollectedDatasetSummaryDto? selectedDataset = null;
+        if (sourceId.HasValue)
+            selectedDataset = collected.FirstOrDefault(c => c.SourceId == sourceId.Value);
+        else if (collected.Count > 1)
+            selectedDataset = collected[0];
+        else if (collected.Count == 1)
+            selectedDataset = collected[0];
+
         var exportsResult = await _exportService.ListExportsAsync(id, ct);
         var versionsResult = await _versionService.ListVersionsAsync(id, ct);
         var sourcesResult = await _datasetService.ListSourcesAsync(id, page: 1, pageSize: 100, ct);
@@ -83,6 +103,9 @@ public sealed class DatasetsController : Controller
         var model = new DatasetDetailsViewModel
         {
             Project = projectResult.Value,
+            CollectedDatasets = collected,
+            SelectedDataset = selectedDataset,
+            SelectedSourceId = selectedDataset?.SourceId,
             Exports = exportsResult.IsSuccess ? (exportsResult.Value ?? []) : [],
             Versions = versionsResult.IsSuccess ? (versionsResult.Value ?? []) : [],
             Sources = sourcesResult.IsSuccess ? (sourcesResult.Value ?? []) : [],
@@ -97,6 +120,7 @@ public sealed class DatasetsController : Controller
     [HttpGet("/Datasets/Records/{id:guid}")]
     public async Task<IActionResult> Records(
         Guid id,
+        Guid? sourceId = null,
         int page = 1,
         int pageSize = 50,
         string? sortColumn = null,
@@ -106,7 +130,7 @@ public sealed class DatasetsController : Controller
         bool onlyDuplicates = false,
         CancellationToken ct = default)
     {
-        var query = BuildGridQuery(id, page, pageSize, sortColumn, sortDesc, search, split, onlyDuplicates);
+        var query = BuildGridQuery(id, sourceId, page, pageSize, sortColumn, sortDesc, search, split, onlyDuplicates);
         var result = await _datasetService.QueryGridAsync(query, ct);
         if (result.IsFailure)
         {
@@ -114,6 +138,26 @@ public sealed class DatasetsController : Controller
         }
 
         return JsonOk(result.Value!);
+    }
+
+    [HttpPost("/Datasets/DeleteSource/{sourceId:guid}")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DeleteSource(Guid sourceId, string? returnUrl = null, CancellationToken ct = default)
+    {
+        var isAjax = string.Equals(Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
+        var result = await _datasetService.DeleteCollectedDatasetAsync(sourceId, ct);
+        if (result.IsFailure)
+        {
+            if (isAjax) return ApiError(result);
+            TempData["Error"] = result.ErrorMessage ?? _localizer["common.unexpectedError"].Value;
+            return Redirect(!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : "/Datasets");
+        }
+
+        var msg = "Toplanan veri seti silindi.";
+        TempData["Success"] = msg;
+        var targetUrl = !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : "/Datasets";
+        if (isAjax) return JsonOk(new { ok = true, message = msg, redirectUrl = targetUrl });
+        return Redirect(targetUrl);
     }
 
     [HttpPatch("/Datasets/UpdateCell/{id:guid}")]
@@ -242,6 +286,7 @@ public sealed class DatasetsController : Controller
     [HttpGet("/Datasets/DownloadCsv/{id:guid}")]
     public async Task<IActionResult> DownloadCsv(
         Guid id,
+        Guid? sourceId = null,
         string? sortColumn = null,
         bool sortDesc = false,
         string? search = null,
@@ -249,7 +294,7 @@ public sealed class DatasetsController : Controller
         bool onlyDuplicates = false,
         CancellationToken ct = default)
     {
-        var query = BuildGridQuery(id, page: 1, pageSize: 500, sortColumn, sortDesc, search, split, onlyDuplicates);
+        var query = BuildGridQuery(id, sourceId, page: 1, pageSize: 500, sortColumn, sortDesc, search, split, onlyDuplicates);
         var result = await _datasetService.DownloadFilteredCsvAsync(query, ct);
         if (result.IsFailure)
         {
@@ -438,6 +483,7 @@ public sealed class DatasetsController : Controller
 
     private RecordGridQuery BuildGridQuery(
         Guid projectId,
+        Guid? sourceId,
         int page,
         int pageSize,
         string? sortColumn,
@@ -475,6 +521,7 @@ public sealed class DatasetsController : Controller
         return new RecordGridQuery
         {
             ProjectId = projectId,
+            SourceId = sourceId,
             Page = normalizedPage,
             PageSize = normalizedPageSize,
             SortColumn = string.IsNullOrWhiteSpace(sortColumn) ? null : sortColumn.Trim(),

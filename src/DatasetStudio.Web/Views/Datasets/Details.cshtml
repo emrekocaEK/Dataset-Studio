@@ -547,14 +547,21 @@
 }
 else
 {
+    var activeColumns = Model.SelectedDataset?.Columns ?? project.Columns;
+    var activeDatasetTitle = Model.SelectedDataset?.Suitability.Title ?? project.Name;
+    var activeRecordCount = Model.SelectedDataset?.Source.RecordCount ?? project.RecordCount;
+    var csvDownloadHref = Model.SelectedSourceId.HasValue
+        ? $"/Datasets/DownloadCsv/{project.Id}?sourceId={Model.SelectedSourceId}"
+        : $"/Datasets/DownloadCsv/{project.Id}";
     var configPayload = new
     {
         projectId = project.Id,
+        sourceId = Model.SelectedSourceId,
         projectName = project.Name,
         activeTab = Model.ActiveTab,
         openExportModal = Model.OpenExportModal,
         initialSourcesCount = Model.Sources.Count,
-        columns = project.Columns,
+        columns = activeColumns,
         i18n = new
         {
             filterPlaceholder = L["datasets.grid.filterPlaceholder"].Value,
@@ -660,57 +667,105 @@ else
             <div class="ds-dataset-pills">
                 <span class="ds-dataset-pill" id="ds-pill-records">
                     <i class="bi bi-table"></i>
-                    <span>@L["datasets.details.recordsPill", project.RecordCount.ToString("N0")]</span>
-                </span>
-                <span class="ds-dataset-pill">
-                    <i class="bi bi-layers"></i>
-                    <span>@L["datasets.details.rawPill", project.RawRecordCount.ToString("N0")]</span>
-                </span>
-                <span class="ds-dataset-pill" id="ds-pill-versions">
-                    <i class="bi bi-clock-history"></i>
-                    <span>@L["datasets.details.versionsPill", Model.Versions.Count]</span>
-                </span>
-                <span class="ds-dataset-pill">
-                    <i class="bi bi-globe2"></i>
-                    <span>@L["datasets.details.sourcesPill", Model.SourcesCount]</span>
+                    <span>@L["datasets.details.recordsPill", activeRecordCount.ToString("N0")]</span>
                 </span>
                 <span class="ds-dataset-pill">
                     <i class="bi bi-layout-three-columns"></i>
-                    <span>@L["datasets.details.columnsPill", project.Columns.Count]</span>
+                    <span>@L["datasets.details.columnsPill", activeColumns.Count]</span>
                 </span>
+                @if (Model.SelectedDataset is not null)
+                {
+                    <span class="ds-dataset-pill">
+                        <i class="bi bi-database"></i>
+                        <span>@Model.SelectedDataset.Source.DiscoveryMethod · @Model.SelectedDataset.Source.DocumentKind.ToString().ToUpperInvariant()</span>
+                    </span>
+                }
             </div>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2">
-            <a href="/Cleaning?projectId=@project.Id" class="ds-btn-soft text-decoration-none">
-                <i class="bi bi-funnel"></i>
-                <span>@L["datasets.details.actionCleaning"]</span>
-            </a>
-            <a href="/Quality?projectId=@project.Id" class="ds-btn-soft text-decoration-none">
-                <i class="bi bi-shield-check"></i>
-                <span>@L["datasets.details.actionQuality"]</span>
-            </a>
-            <form method="post" action="/Datasets/Clear/@project.Id" class="d-inline m-0" id="ds-clear-table-form">
-                @Html.AntiForgeryToken()
-                <input type="hidden" name="resetSchema" value="true" />
-                <button type="submit" class="ds-btn-soft text-warning" title="@L["datasets.clear.button"]">
-                    <i class="bi bi-eraser"></i>
-                    <span>@L["datasets.clear.button"]</span>
-                </button>
-            </form>
-            <form method="post" action="/Datasets/Delete/@project.Id" class="d-inline m-0" id="ds-delete-dataset-form">
-                @Html.AntiForgeryToken()
-                <button type="submit" class="ds-btn-soft text-danger" title="@L["datasets.delete.button"]">
-                    <i class="bi bi-trash3"></i>
-                    <span>@L["datasets.delete.button"]</span>
-                </button>
-            </form>
-            <button type="button" class="ds-btn-gradient" data-bs-toggle="modal" data-bs-target="#dsExportModal">
+            @if (Model.SelectedDataset is not null)
+            {
+                <a href="@Model.SelectedDataset.Source.Url" target="_blank" rel="noopener noreferrer" class="ds-btn-soft text-decoration-none">
+                    <i class="bi bi-box-arrow-up-right"></i>
+                    <span>Kaynağa Git</span>
+                </a>
+                <a href="/Quality?projectId=@project.Id#source-@Model.SelectedDataset.SourceId" class="ds-btn-soft text-decoration-none">
+                    <i class="bi bi-shield-check"></i>
+                    <span>Artı / Eksi &amp; ML/DL</span>
+                </a>
+                <form method="post" action="/Datasets/DeleteSource/@Model.SelectedDataset.SourceId" class="d-inline m-0" id="ds-delete-source-form" data-title="@activeDatasetTitle">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="/Projects/Details/@project.Id" />
+                    <button type="submit" class="ds-btn-soft text-danger" title="Bu veri setini sil">
+                        <i class="bi bi-trash3"></i>
+                        <span>Veri Setini Sil</span>
+                    </button>
+                </form>
+            }
+            else
+            {
+                <a href="/Quality?projectId=@project.Id" class="ds-btn-soft text-decoration-none">
+                    <i class="bi bi-shield-check"></i>
+                    <span>Uygunluk &amp; ML/DL</span>
+                </a>
+                <form method="post" action="/Datasets/Delete/@project.Id" class="d-inline m-0" id="ds-delete-dataset-form">
+                    @Html.AntiForgeryToken()
+                    <button type="submit" class="ds-btn-soft text-danger" title="@L["datasets.delete.button"]">
+                        <i class="bi bi-trash3"></i>
+                        <span>@L["datasets.delete.button"]</span>
+                    </button>
+                </form>
+            }
+            <a href="@csvDownloadHref" class="ds-btn-gradient text-decoration-none" id="ds-header-download-csv">
                 <i class="bi bi-download"></i>
-                <span>@L["datasets.details.actionExport"]</span>
-            </button>
+                <span>CSV İndir</span>
+            </a>
         </div>
     </div>
+
+    @if (Model.CollectedDatasets.Count > 1)
+    {
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-3 p-2 rounded-4" style="background:var(--ds-surface);border:1px solid var(--ds-border);">
+            <span class="small fw-semibold text-muted px-2"><i class="bi bi-collection me-1"></i>Veri Seti Seç:</span>
+            @foreach (var ds in Model.CollectedDatasets)
+            {
+                var isSelected = Model.SelectedSourceId == ds.SourceId;
+                <a href="/Datasets/Details/@project.Id?sourceId=@ds.SourceId"
+                   class="btn btn-sm rounded-pill px-3 @(isSelected ? "btn-primary" : "btn-outline-secondary")"
+                   title="@ds.Suitability.Title">
+                    <span class="text-truncate d-inline-block align-bottom" style="max-width:190px;">@ds.Suitability.Title</span>
+                    <span class="opacity-75 ms-1">(@ds.Source.RecordCount.ToString("N0"))</span>
+                </a>
+            }
+        </div>
+    }
+
+    @if (Model.SelectedDataset is not null)
+    {
+        var suit = Model.SelectedDataset.Suitability;
+        var pCls = suit.PrimaryParadigm switch
+        {
+            "DeepLearning" => "ds-badge-purple",
+            "HybridMlAndDl" => "ds-badge-cyan",
+            _ => "ds-badge-blue"
+        };
+        <div class="ds-card p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-3"
+             style="background:var(--ds-gradient-soft);border:1px solid rgba(59,130,246,0.22);">
+            <div class="min-w-0">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <strong class="small">@suit.Title</strong>
+                    <span class="ds-badge @pCls">@suit.PrimaryParadigmTitle</span>
+                    <span class="ds-badge ds-badge-emerald">Doluluk: %@suit.CompletenessPercent.ToString("0.0")</span>
+                    <span class="ds-badge ds-badge-slate">Çeşitlilik: @suit.DiversityScore.ToString("0")/100</span>
+                </div>
+                <div class="small text-muted">@suit.WhyChoose</div>
+            </div>
+            <a href="/Quality?projectId=@project.Id#source-@suit.SourceId" class="ds-btn-soft py-1 px-3 small text-decoration-none flex-shrink-0">
+                <span>Detaylı Analiz &amp; Modeller</span><i class="bi bi-arrow-right ms-1"></i>
+            </a>
+        </div>
+    }
 
     <!-- Navigation Tabs -->
     <ul class="nav ds-tabs-bar" id="dsDatasetTabs" role="tablist">
@@ -776,14 +831,6 @@ else
                                    aria-label="@L["datasets.grid.searchPlaceholder"]" />
                         </div>
 
-                        <select id="ds-grid-split" class="form-select" style="width:auto;min-width:138px;" aria-label="@L["datasets.grid.colSplit"]">
-                            <option value="">@L["datasets.grid.splitAll"]</option>
-                            <option value="None">@L["datasets.grid.splitNone"]</option>
-                            <option value="Train">@L["datasets.grid.splitTrain"]</option>
-                            <option value="Validation">@L["datasets.grid.splitValidation"]</option>
-                            <option value="Test">@L["datasets.grid.splitTest"]</option>
-                        </select>
-
                         <button type="button" id="ds-grid-duplicates-btn" class="ds-tool-btn" aria-pressed="false">
                             <i class="bi bi-copy"></i>
                             <span>@L["datasets.grid.duplicatesOnly"]</span>
@@ -814,7 +861,7 @@ else
                             <span>@L["datasets.grid.addRow"]</span>
                         </button>
 
-                        <a id="ds-grid-download-csv" href="/Datasets/DownloadCsv/@project.Id" class="ds-tool-btn text-decoration-none">
+                        <a id="ds-grid-download-csv" href="@csvDownloadHref" class="ds-tool-btn text-decoration-none">
                             <i class="bi bi-filetype-csv"></i>
                             <span>@L["datasets.grid.downloadCsv"]</span>
                         </a>
@@ -1340,6 +1387,18 @@ else
                         }
                     );
                     if (ok) clearForm.submit();
+                });
+
+                const delSourceForm = document.getElementById('ds-delete-source-form');
+                delSourceForm?.addEventListener('submit', async e => {
+                    e.preventDefault();
+                    const title = delSourceForm.dataset.title || '';
+                    const ok = await window.DS.confirm(
+                        'Veri Setini Sil',
+                        `"${title}" veri seti ve tüm kayıtları silinecek. Diğer veri setleri etkilenmez.`,
+                        { confirmText: 'Sil', cancelText: 'İptal', danger: true }
+                    );
+                    if (ok) delSourceForm.submit();
                 });
 
                 const delForm = document.getElementById('ds-delete-dataset-form');

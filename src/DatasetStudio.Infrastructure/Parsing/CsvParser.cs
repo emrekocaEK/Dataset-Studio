@@ -15,17 +15,49 @@ public sealed class CsvParser : IDocumentParser
 
     public ParsedDocument Parse(byte[] content, Uri? baseUrl = null)
     {
-        var doc = new ParsedDocument { Kind = DocumentKind.Csv };
         if (content.Length == 0)
-            return doc;
+            return new ParsedDocument { Kind = DocumentKind.Csv };
 
         using var ms = new MemoryStream(content, writable: false);
-        using var reader = new StreamReader(ms, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
-        var text = reader.ReadToEnd();
-        if (string.IsNullOrWhiteSpace(text))
+        return ParseStream(ms, baseUrl);
+    }
+
+    public ParsedDocument ParseStream(Stream stream, Uri? baseUrl = null)
+    {
+        var doc = new ParsedDocument { Kind = DocumentKind.Csv };
+        if (stream is null || (stream.CanSeek && stream.Length == 0))
             return doc;
 
-        var delimiter = DetectDelimiter(text);
+        // Peek header slice to auto-detect delimiter without loading huge CSV files into a single string
+        var firstSample = string.Empty;
+        if (stream.CanSeek)
+        {
+            var startPos = stream.Position;
+            var peekBuf = new byte[Math.Min(16384, (int)Math.Max(0, stream.Length - startPos))];
+            var peekRead = stream.Read(peekBuf, 0, peekBuf.Length);
+            stream.Position = startPos;
+            firstSample = Encoding.UTF8.GetString(peekBuf, 0, peekRead);
+        }
+
+        using var reader = new StreamReader(stream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
+        if (string.IsNullOrWhiteSpace(firstSample))
+        {
+            firstSample = reader.ReadLine() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(firstSample))
+                return doc;
+
+            // Combine peeked first line with remaining stream
+            using var prefixStream = new MemoryStream(Encoding.UTF8.GetBytes(firstSample + "\n"));
+            var delimFallback = DetectDelimiter(firstSample);
+            return ParseFromReader(new CompositeTextReader(new StringReader(firstSample + "\n"), reader), delimFallback, doc);
+        }
+
+        var delimiter = DetectDelimiter(firstSample);
+        return ParseFromReader(reader, delimiter, doc);
+    }
+
+    private static ParsedDocument ParseFromReader(TextReader reader, char delimiter, ParsedDocument doc)
+    {
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
         {
             Delimiter = delimiter.ToString(),
@@ -37,8 +69,7 @@ public sealed class CsvParser : IDocumentParser
             IgnoreBlankLines = true
         };
 
-        using var stringReader = new StringReader(text);
-        using var csv = new CsvReader(stringReader, config);
+        using var csv = new CsvReader(reader, config);
 
         if (!csv.Read())
             return doc;
@@ -74,6 +105,41 @@ public sealed class CsvParser : IDocumentParser
 
         doc.Tables.Add(table);
         return doc;
+    }
+
+    private sealed class CompositeTextReader : TextReader
+    {
+        private readonly TextReader _first;
+        private readonly TextReader _second;
+        private bool _firstDone;
+
+        public CompositeTextReader(TextReader first, TextReader second)
+        {
+            _first = first;
+            _second = second;
+        }
+
+        public override int Read()
+        {
+            if (!_firstDone)
+            {
+                var c = _first.Read();
+                if (c != -1) return c;
+                _firstDone = true;
+            }
+            return _second.Read();
+        }
+
+        public override int Read(char[] buffer, int index, int count)
+        {
+            if (!_firstDone)
+            {
+                var read = _first.Read(buffer, index, count);
+                if (read > 0) return read;
+                _firstDone = true;
+            }
+            return _second.Read(buffer, index, count);
+        }
     }
 
     internal static char DetectDelimiter(string text)

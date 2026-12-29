@@ -194,7 +194,8 @@ public sealed record StartCandidateDownloadRequest(
     DatasetDownloadMode DownloadMode = DatasetDownloadMode.FullDataset,
     List<string>? SelectedFileUrls = null,
     bool ConfirmLargeDownload = false,
-    List<ColumnDefinition>? TargetColumns = null);
+    List<ColumnDefinition>? TargetColumns = null,
+    bool AllowDuplicate = false);
 
 public sealed record StartCandidateDownloadResult(
     bool Started,
@@ -206,7 +207,8 @@ public sealed record StartCandidateDownloadResult(
     Guid? JobId,
     Guid? ProjectId,
     string? RedirectUrl,
-    string? Message);
+    string? Message,
+    bool AlreadyAdded = false);
 
 // Dataset Grid
 public sealed record DatasetListItemDto(
@@ -364,6 +366,18 @@ public sealed record VersionDto(
 // Dashboard
 public sealed record DailyCountDto(string Date, int Count);
 
+public sealed record CollectedDatasetBriefDto(
+    Guid SourceId,
+    Guid ProjectId,
+    string ProjectName,
+    string Title,
+    string Url,
+    string Domain,
+    string Platform,
+    string Format,
+    int RecordCount,
+    DateTimeOffset CollectedAt);
+
 public sealed record DashboardDto(
     int TotalDatasets,
     int TotalRecords,
@@ -375,7 +389,8 @@ public sealed record DashboardDto(
     IReadOnlyDictionary<string, int> SourcesByFormat,
     IReadOnlyList<AuditLogDto> RecentActivity,
     IReadOnlyList<ResearchJobSummaryDto> ActiveJobs,
-    IReadOnlyList<ProjectSummaryDto> RecentProjects);
+    IReadOnlyList<ProjectSummaryDto> RecentProjects,
+    IReadOnlyList<CollectedDatasetBriefDto>? RecentCollectedDatasets = null);
 
 // History & API Usage
 public sealed record AuditLogDto(
@@ -426,3 +441,61 @@ public sealed record ResearchDefaultsDto(
 
 // Upload
 public sealed record UploadedFileItem(string FileName, string? ContentType, long Length, Stream Content);
+
+// Per-Dataset Suitability & ML/DL Model Analysis
+public sealed class DatasetSuitabilityDto
+{
+    public Guid SourceId { get; set; }
+    public Guid ProjectId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string SourceUrl { get; set; } = string.Empty;
+    public string Domain { get; set; } = string.Empty;
+    public DiscoveryMethod Platform { get; set; }
+    public DocumentKind Format { get; set; }
+    public string? License { get; set; }
+
+    public int RowCount { get; set; }
+    public int UniqueRowCount { get; set; }
+    public int DuplicateCount { get; set; }
+    public double DuplicatePercent { get; set; }
+
+    public int ColumnCount { get; set; }
+    public int NumericColumnCount { get; set; }
+    public int CategoricalColumnCount { get; set; }
+    public int TextColumnCount { get; set; }
+    public int BooleanColumnCount { get; set; }
+    public int DateColumnCount { get; set; }
+
+    public double CompletenessPercent { get; set; }
+    public double DiversityScore { get; set; }
+    public string DiversityLabel { get; set; } = string.Empty;
+    public string ScaleTier { get; set; } = string.Empty;
+
+    public double SuitabilityScore { get; set; }
+    public string SuitabilityTier { get; set; } = string.Empty;
+
+    public string WhyChoose { get; set; } = string.Empty;
+    public List<string> Pros { get; set; } = [];
+    public List<string> Cons { get; set; } = [];
+
+    public string PrimaryParadigm { get; set; } = "MachineLearning"; // MachineLearning | HybridMlAndDl | DeepLearning
+    public string PrimaryParadigmTitle { get; set; } = string.Empty;
+    public string ParadigmExplanation { get; set; } = string.Empty;
+    public List<string> RecommendedModels { get; set; } = [];
+    public List<string> ApplicableTasks { get; set; } = [];
+
+    public string? InferredTargetColumn { get; set; }
+    public string? TargetDistributionSummary { get; set; }
+    public List<string> HighMissingColumns { get; set; } = [];
+    public List<string> DropCandidateColumns { get; set; } = [];
+}
+
+public sealed record CollectedDatasetSummaryDto(
+    Guid SourceId,
+    Guid ProjectId,
+    string ProjectName,
+    string? ProjectTopic,
+    SourceItemDto Source,
+    IReadOnlyList<ColumnDefinition> Columns,
+    DatasetSuitabilityDto Suitability,
+    DateTimeOffset CollectedAt);

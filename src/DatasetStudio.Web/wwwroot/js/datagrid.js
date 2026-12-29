@@ -94,6 +94,7 @@
   };
 
   const state = {
+    sourceId: cfg.sourceId || null,
     columns: Array.isArray(cfg.columns) ? cfg.columns : [],
     rows: [],
     totalCount: 0,
@@ -151,6 +152,9 @@
 
   const buildFilterQueryParams = (includePaging = true) => {
     const params = new URLSearchParams();
+    if (state.sourceId) {
+      params.set('sourceId', String(state.sourceId));
+    }
     if (includePaging) {
       params.set('page', String(state.page));
       params.set('pageSize', String(state.pageSize));

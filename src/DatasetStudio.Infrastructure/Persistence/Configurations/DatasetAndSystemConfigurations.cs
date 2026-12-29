@@ -32,11 +32,13 @@ public sealed class DatasetRecordConfiguration : IEntityTypeConfiguration<Datase
         b.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
         b.Property(x => x.Split).HasConversion<string>().HasMaxLength(32).IsRequired();
         b.HasIndex(x => x.ProjectId);
+        b.HasIndex(x => new { x.ProjectId, x.SourceId });
         b.HasIndex(x => new { x.ProjectId, x.ContentHash });
         b.HasIndex(x => new { x.ProjectId, x.Split });
         b.HasIndex(x => new { x.ProjectId, x.IsDuplicate });
         b.HasIndex(x => x.CreatedAt);
         b.HasOne(x => x.Project).WithMany(p => p.DatasetRecords).HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne(x => x.Source).WithMany().HasForeignKey(x => x.SourceId).OnDelete(DeleteBehavior.SetNull);
         b.HasOne(x => x.RawRecord).WithMany().HasForeignKey(x => x.RawRecordId).OnDelete(DeleteBehavior.SetNull);
     }
 }

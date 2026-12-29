@@ -65,7 +65,11 @@ public sealed class ResearchWizardController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> New(ResearchWizardViewModel model, CancellationToken ct = default)
     {
-        var isAutoSchema = model.QuickAutoLaunch || string.Equals(model.SchemaMode, "auto", StringComparison.OrdinalIgnoreCase);
+        var hasExplicitCustomColumns = !model.QuickAutoLaunch
+                                       && !string.Equals(Request.Form["SchemaMode"].FirstOrDefault(), "auto", StringComparison.OrdinalIgnoreCase)
+                                       && !string.IsNullOrWhiteSpace(model.ColumnsJson)
+                                       && model.ColumnsJson.Trim() != "[]";
+        var isAutoSchema = model.QuickAutoLaunch || (!hasExplicitCustomColumns && string.Equals(model.SchemaMode, "auto", StringComparison.OrdinalIgnoreCase));
 
         List<ColumnDefinition> columns = [];
         if (!isAutoSchema)
@@ -101,11 +105,11 @@ public sealed class ResearchWizardController : Controller
             }
         }
 
-        if (model.QuickAutoLaunch && string.IsNullOrWhiteSpace(model.JobName))
+        if (string.IsNullOrWhiteSpace(model.JobName))
         {
             model.JobName = string.IsNullOrWhiteSpace(model.Topic)
-                ? $"Research {DateTime.Now:yyyy-MM-dd HH:mm}"
-                : $"{model.Topic.Trim()[..Math.Min(model.Topic.Trim().Length, 60)]} Research";
+                ? $"Araştırma {DateTime.Now:yyyy-MM-dd HH:mm}"
+                : $"{model.Topic.Trim()[..Math.Min(model.Topic.Trim().Length, 60)]}";
             ModelState.Remove(nameof(model.JobName));
         }
 
@@ -166,13 +170,14 @@ public sealed class ResearchWizardController : Controller
 
         int? durationMinutes = model.DurationPreset?.ToLowerInvariant() switch
         {
+            "5" => 5,
             "15" => 15,
             "30" => 30,
             "60" => 60,
             "180" => 180,
             "unlimited" => null,
-            "custom" => model.CustomDurationMinutes.HasValue ? Math.Clamp(model.CustomDurationMinutes.Value, 1, 1440) : 60,
-            _ => 60
+            "custom" => model.CustomDurationMinutes.HasValue ? Math.Clamp(model.CustomDurationMinutes.Value, 1, 1440) : 15,
+            _ => 15
         };
 
         var allowedFormats = model.AllowedFormats is { Count: > 0 }
@@ -189,12 +194,24 @@ public sealed class ResearchWizardController : Controller
             allowedFormats.Add(DocumentKind.Parquet);
         }
 
+        var autoDiscoverEffective = parsedUrls.Count == 0 ? (model.QuickAutoLaunch || model.AutoDiscover) : model.AutoDiscover;
+        // When explicit URLs are given with AutoDiscover=false (e.g. direct crawl tests), don't clamp by default TargetDatasetCount=5.
+        var targetDatasetCount = autoDiscoverEffective
+            ? Math.Clamp(model.TargetDatasetCount, 0, 100)
+            : (Request.Form.ContainsKey("TargetDatasetCount") ? Math.Clamp(model.TargetDatasetCount, 0, 100) : 0);
+        var maxSourcesEffective = targetDatasetCount > 0
+            ? Math.Max(Math.Clamp(model.MaxSources, 1, 5000), targetDatasetCount * 3)
+            : Math.Clamp(model.MaxSources, 1, 5000);
+
         var options = new ResearchOptions
         {
             Urls = parsedUrls,
-            AutoDiscover = parsedUrls.Count == 0 ? (model.QuickAutoLaunch || model.AutoDiscover) : model.AutoDiscover,
+            AutoDiscover = autoDiscoverEffective,
             AutoSchema = isAutoSchema || columns.Count == 0,
-            MaxSources = Math.Clamp(model.MaxSources, 1, 5000),
+            TargetDatasetCount = targetDatasetCount,
+            IncludeDatasetPlatforms = model.IncludeDatasetPlatforms,
+            IncludeWebSearch = model.IncludeWebSearch,
+            MaxSources = maxSourcesEffective,
             MaxDepth = (model.QuickAutoLaunch && parsedUrls.Count == 0) ? 0 : Math.Clamp(model.MaxDepth, 0, 5),
             SameDomainOnly = model.SameDomainOnly,
             MaxPagesPerDomain = Math.Clamp(model.MaxPagesPerDomain, 1, 1000),

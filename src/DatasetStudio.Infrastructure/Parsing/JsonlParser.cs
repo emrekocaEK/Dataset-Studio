@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using DatasetStudio.Application.Abstractions;
 using DatasetStudio.Domain.Enums;
@@ -10,16 +11,21 @@ public sealed class JsonlParser : IDocumentParser
 
     public ParsedDocument Parse(byte[] content, Uri? baseUrl = null)
     {
-        var doc = new ParsedDocument { Kind = DocumentKind.Jsonl };
         if (content.Length == 0)
-            return doc;
+            return new ParsedDocument { Kind = DocumentKind.Jsonl };
 
-        var text = HtmlParser.DecodeUtf8(content);
-        if (string.IsNullOrWhiteSpace(text))
+        using var ms = new MemoryStream(content, writable: false);
+        return ParseStream(ms, baseUrl);
+    }
+
+    public ParsedDocument ParseStream(Stream stream, Uri? baseUrl = null)
+    {
+        var doc = new ParsedDocument { Kind = DocumentKind.Jsonl };
+        if (stream is null || (stream.CanSeek && stream.Length == 0))
             return doc;
 
         var rows = new List<Dictionary<string, string?>>();
-        using var reader = new StringReader(text);
+        using var reader = new StreamReader(stream, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
         string? line;
         while ((line = reader.ReadLine()) is not null)
         {

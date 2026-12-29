@@ -2,15 +2,6 @@
 @{
     ViewData["Title"] = L["projects.title"].Value;
     var hasFilter = !string.IsNullOrWhiteSpace(Model.Search) || Model.ShowArchived;
-    var templates = new (string Key, string Icon, string TitleKey, string DescKey)[]
-    {
-        ("auto", "bi-stars", "projects.template.auto", "projects.template.autoDesc"),
-        ("products", "bi-bag-check", "projects.template.products", "projects.template.productsDesc"),
-        ("articles", "bi-newspaper", "projects.template.articles", "projects.template.articlesDesc"),
-        ("companies", "bi-buildings", "projects.template.companies", "projects.template.companiesDesc"),
-        ("jobs", "bi-briefcase", "projects.template.jobs", "projects.template.jobsDesc"),
-        ("blank", "bi-file-earmark-plus", "projects.template.blank", "projects.template.blankDesc")
-    };
 }
 
 <div class="ds-page-header">
@@ -154,25 +145,19 @@ else
                     </p>
 
                     <div class="row g-2 mb-3 text-center">
-                        <div class="col-3">
+                        <div class="col-4">
                             <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
                                 <div class="fw-bold small">@p.RecordCount.ToString("N0")</div>
                                 <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.records"]</div>
                             </div>
                         </div>
-                        <div class="col-3">
+                        <div class="col-4">
                             <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
                                 <div class="fw-bold small">@p.JobCount</div>
                                 <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.jobs"]</div>
                             </div>
                         </div>
-                        <div class="col-3">
-                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
-                                <div class="fw-bold small">@p.VersionCount</div>
-                                <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.versions"]</div>
-                            </div>
-                        </div>
-                        <div class="col-3">
+                        <div class="col-4">
                             <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
                                 <div class="fw-bold small">@p.ColumnCount</div>
                                 <div class="text-muted" style="font-size:0.68rem;">@L["projects.metric.columns"]</div>
@@ -237,23 +222,12 @@ else
                         </div>
                     </div>
 
-                    <label class="form-label mb-2">@L["projects.field.template"]</label>
-                    <div class="row g-2">
-                        @foreach (var tpl in templates)
-                        {
-                            var id = $"tpl-{tpl.Key}";
-                            <div class="col-12 col-sm-6">
-                                <input type="radio" class="btn-check" name="TemplateKey" id="@id" value="@tpl.Key" @(tpl.Key == "auto" ? "checked" : "") />
-                                <label class="btn btn-outline-primary w-100 text-start p-3 rounded-3 h-100" for="@id"
-                                       style="border-color:var(--ds-border-strong);color:var(--ds-text);">
-                                    <div class="d-flex align-items-center gap-2 fw-semibold small mb-1">
-                                        <i class="bi @tpl.Icon text-primary"></i>
-                                        <span>@L[tpl.TitleKey]</span>
-                                    </div>
-                                    <div class="text-muted" style="font-size:0.74rem;">@L[tpl.DescKey]</div>
-                                </label>
-                            </div>
-                        }
+                    <input type="hidden" name="TemplateKey" value="auto" />
+                    <div class="p-3 rounded-4 d-flex align-items-start gap-2" style="background:var(--ds-gradient-soft);border:1px solid rgba(59,130,246,0.22);">
+                        <i class="bi bi-stars text-primary mt-1"></i>
+                        <div class="small text-muted">
+                            Sütun seçmenize gerek yoktur. Proje oluşturduktan sonra bu proje altında birden fazla araştırma başlatabilir, toplanan her veri setini tek tek inceleyip uygunluk / ML-DL analizini görebilir, CSV olarak indirebilir veya silebilirsiniz.
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer border-0 pt-2">

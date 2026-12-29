@@ -77,6 +77,10 @@ public sealed class SchemaRepository : ISchemaRepository
             .OrderByDescending(s => s.Version)
             .ToListAsync(ct);
 
+    public Task<bool> ExistsAsync(Guid schemaId, Guid? projectId = null, CancellationToken ct = default)
+        => _db.DatasetSchemas.AsNoTracking()
+            .AnyAsync(s => s.Id == schemaId && (!projectId.HasValue || s.ProjectId == projectId.Value), ct);
+
     public async Task AddAsync(DatasetSchema schema, CancellationToken ct = default)
         => await _db.DatasetSchemas.AddAsync(schema, ct);
 }

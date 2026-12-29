@@ -144,32 +144,59 @@ public sealed class SourceDiscoveryService : ISourceDiscoveryService
         var candidates = await DiscoverCatalogAsync(topic, columns, targetCount, context, ct);
 
         // Convert HighMatch & PartialMatch candidates into SearchHits (using FULL file URLs, never /rows preview!)
-        foreach (var cand in candidates.Where(c => c.Relevance != DatasetRelevance.Irrelevant && c.Files.Count > 0))
+        // Pass 1: take the single best full file from each DISTINCT candidate first so TargetDatasetCount collects distinct datasets.
+        var eligible = candidates.Where(c => c.Relevance != DatasetRelevance.Irrelevant && c.Files.Count > 0).ToList();
+        foreach (var cand in eligible)
         {
             if (hits.Count >= targetCount)
                 break;
 
-            var preferredFiles = cand.Platform == DiscoveryMethod.HuggingFace
-                ? cand.Files.Take(4)
-                : cand.Files.Take(2);
+            var f = cand.Files[0];
+            if (!_urlNormalizer.TryNormalize(f.DownloadUrl, out var normalizedUrl, out _))
+                continue;
+            if (!seenUrls.Add(normalizedUrl))
+                continue;
 
-            foreach (var f in preferredFiles)
+            var snippet = $"{cand.Platform} • {f.Format.ToString().ToUpperInvariant()} • {CatalogHeaderProbe.FormatBytesCompact(f.SizeBytes) ?? "?"} • {cand.RelevanceReason}";
+            hits.Add(new SearchHit(
+                normalizedUrl,
+                cand.Title,
+                snippet,
+                cand.RelevanceScore,
+                ProviderKind.Gemini,
+                cand.Platform));
+        }
+
+        // Pass 2: if still under targetCount, include secondary files from multi-file datasets.
+        if (hits.Count < targetCount)
+        {
+            foreach (var cand in eligible)
             {
                 if (hits.Count >= targetCount)
                     break;
-                if (!_urlNormalizer.TryNormalize(f.DownloadUrl, out var normalizedUrl, out _))
-                    continue;
-                if (!seenUrls.Add(normalizedUrl))
-                    continue;
 
-                var snippet = $"{cand.Platform} • {f.Format.ToString().ToUpperInvariant()} • {CatalogHeaderProbe.FormatBytesCompact(f.SizeBytes) ?? "?"} • {cand.RelevanceReason}";
-                hits.Add(new SearchHit(
-                    normalizedUrl,
-                    cand.Files.Count > 1 ? $"{cand.Title} ({Path.GetFileName(f.Path)})" : cand.Title,
-                    snippet,
-                    cand.RelevanceScore,
-                    ProviderKind.Gemini,
-                    cand.Platform));
+                var extraFiles = cand.Platform == DiscoveryMethod.HuggingFace
+                    ? cand.Files.Skip(1).Take(2)
+                    : cand.Files.Skip(1).Take(1);
+
+                foreach (var f in extraFiles)
+                {
+                    if (hits.Count >= targetCount)
+                        break;
+                    if (!_urlNormalizer.TryNormalize(f.DownloadUrl, out var normalizedUrl, out _))
+                        continue;
+                    if (!seenUrls.Add(normalizedUrl))
+                        continue;
+
+                    var snippet = $"{cand.Platform} • {f.Format.ToString().ToUpperInvariant()} • {CatalogHeaderProbe.FormatBytesCompact(f.SizeBytes) ?? "?"} • {cand.RelevanceReason}";
+                    hits.Add(new SearchHit(
+                        normalizedUrl,
+                        $"{cand.Title} ({Path.GetFileName(f.Path)})",
+                        snippet,
+                        cand.RelevanceScore,
+                        ProviderKind.Gemini,
+                        cand.Platform));
+                }
             }
         }
 

@@ -23,6 +23,9 @@ public sealed class ResearchOptions
     public List<string> Urls { get; set; } = [];
     public bool AutoDiscover { get; set; } = true;
     public bool AutoSchema { get; set; } = true;
+    public int TargetDatasetCount { get; set; } = 5;
+    public bool IncludeDatasetPlatforms { get; set; } = true;
+    public bool IncludeWebSearch { get; set; } = true;
     public CollectionMode CollectionMode { get; set; } = CollectionMode.WebCollection;
     public DatasetDownloadMode DownloadMode { get; set; } = DatasetDownloadMode.FullDataset;
     public Guid? DatasetCandidateId { get; set; }

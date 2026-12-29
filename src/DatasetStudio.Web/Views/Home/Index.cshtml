@@ -31,7 +31,7 @@ else
     <!-- 4 KPI Stat Cards -->
     <div class="row g-3 mb-4">
         <div class="col-12 col-sm-6 col-xl-3">
-            <partial name="_StatCard" model='(L["dashboard.kpi.totalDatasets"].Value, data.TotalDatasets.ToString("N0"), "bi-folder2-open", "blue", L["dashboard.kpi.acrossProjects"].Value)' />
+            <partial name="_StatCard" model='(L["dashboard.kpi.totalDatasets"].Value, data.TotalDatasets.ToString("N0"), "bi-database-check", "blue", "Eklenen veri seti tablosu")' />
         </div>
         <div class="col-12 col-sm-6 col-xl-3">
             <partial name="_StatCard" model='(L["dashboard.kpi.totalRecords"].Value, data.TotalRecords.ToString("N0"), "bi-table", "cyan", L["dashboard.kpi.indexedItems"].Value)' />
@@ -40,7 +40,7 @@ else
             <partial name="_StatCard" model='(L["dashboard.kpi.runningJobs"].Value, data.RunningJobs.ToString("N0"), "bi-cpu", "purple", L["dashboard.kpi.activeNow"].Value)' />
         </div>
         <div class="col-12 col-sm-6 col-xl-3">
-            <partial name="_StatCard" model='(L["dashboard.kpi.totalSources"].Value, data.TotalSources.ToString("N0"), "bi-globe2", "emerald", L["dashboard.kpi.discoveredUrls"].Value)' />
+            <partial name="_StatCard" model='(L["dashboard.kpi.totalSources"].Value, data.TotalSources.ToString("N0"), "bi-globe2", "emerald", "Eklenen tablo kaynakları")' />
         </div>
     </div>
 
@@ -137,7 +137,7 @@ else
                         @foreach (var job in data.ActiveJobs.Take(5))
                         {
                             var pct = Math.Clamp(job.ProgressPercent, 0, 100);
-                            <a href="/ResearchJobs/@job.Id" class="text-decoration-none p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);color:inherit;">
+                            <a href="/ResearchJobs/Details/@job.Id" class="text-decoration-none p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);color:inherit;">
                                 <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
                                     <span class="fw-semibold small text-truncate">@job.Name</span>
                                     <partial name="_StatusBadge" model="job.Status" />
@@ -190,6 +190,63 @@ else
             </div>
         </div>
     </div>
+
+    <!-- Collected Dataset Tables & Source Addresses -->
+    @if (data.RecentCollectedDatasets is { Count: > 0 })
+    {
+        <div class="ds-card mt-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold mb-0" style="letter-spacing:-0.02em;">Eklenen Veri Setleri ve Kaynak Adresleri</h5>
+                    <div class="small text-muted">Sadece projelerinize başarıyla eklenen veri seti tabloları ve kaynak dağılımı listelenir.</div>
+                </div>
+                <a href="/Datasets" class="small fw-semibold">@L["common.viewAll"]</a>
+            </div>
+            <div class="ds-table-wrap">
+                <table class="ds-table align-middle">
+                    <thead>
+                        <tr>
+                            <th>Veri Seti</th>
+                            <th>Proje</th>
+                            <th>Kaynak / Format</th>
+                            <th>Alınan Adres</th>
+                            <th class="text-end">Kayıt</th>
+                            <th class="text-end">İşlem</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in data.RecentCollectedDatasets)
+                        {
+                            <tr>
+                                <td class="fw-semibold" style="max-width:240px;">
+                                    <a href="/Datasets/Details/@item.ProjectId?sourceId=@item.SourceId" class="text-decoration-none text-truncate d-block" style="color:var(--ds-text);" title="@item.Title">@item.Title</a>
+                                </td>
+                                <td>
+                                    <a href="/Projects/Details/@item.ProjectId" class="ds-badge ds-badge-slate text-decoration-none">@item.ProjectName</a>
+                                </td>
+                                <td class="text-nowrap">
+                                    <span class="ds-badge ds-badge-blue me-1">@item.Platform</span>
+                                    <span class="ds-badge ds-badge-slate">@item.Format</span>
+                                </td>
+                                <td style="max-width:280px;">
+                                    <a href="@item.Url" target="_blank" rel="noopener noreferrer" class="small text-truncate d-inline-flex align-items-center gap-1 text-decoration-none" style="max-width:260px;">
+                                        <span class="text-truncate">@item.Domain</span>
+                                        <i class="bi bi-box-arrow-up-right flex-shrink-0" style="font-size:0.7rem;"></i>
+                                    </a>
+                                </td>
+                                <td class="text-end fw-semibold">@item.RecordCount.ToString("N0")</td>
+                                <td class="text-end text-nowrap">
+                                    <a href="/Datasets/DownloadCsv/@item.ProjectId?sourceId=@item.SourceId" class="ds-btn-soft py-1 px-2 small text-decoration-none">
+                                        <i class="bi bi-download"></i><span>CSV</span>
+                                    </a>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
 
     @section Scripts {
         <script>

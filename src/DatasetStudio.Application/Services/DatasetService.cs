@@ -89,6 +89,145 @@ public sealed class DatasetService : IDatasetService
         return Result<IReadOnlyList<DatasetListItemDto>>.Success(items);
     }
 
+    public async Task<Result<IReadOnlyList<CollectedDatasetSummaryDto>>> ListCollectedDatasetsAsync(
+        Guid? projectId = null,
+        CancellationToken ct = default)
+    {
+        var userResult = ServiceHelpers.RequireUserId(_currentUser);
+        if (userResult.IsFailure)
+            return Result<IReadOnlyList<CollectedDatasetSummaryDto>>.Failure(userResult.ErrorCode!, userResult.ErrorMessage!);
+
+        Guid? ownerFilter = _currentUser.IsAdmin ? null : userResult.Value;
+        if (projectId.HasValue)
+        {
+            var projCheck = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, projectId.Value, ct);
+            if (projCheck.IsFailure)
+                return Result<IReadOnlyList<CollectedDatasetSummaryDto>>.Failure(projCheck.ErrorCode!, projCheck.ErrorMessage!);
+        }
+
+        var completedSources = await _sources.ListCompletedDatasetsAsync(ownerFilter, projectId, ct);
+        var results = new List<CollectedDatasetSummaryDto>(completedSources.Count);
+        var dirty = false;
+
+        foreach (var s in completedSources)
+        {
+            var projectName = s.Project?.Name ?? "Project";
+            var projectTopic = s.Project?.Topic;
+            var cols = s.GetColumns();
+            var suitability = DatasetSuitabilityAnalyzer.Deserialize(s.SuitabilityJson);
+
+            if (cols.Count == 0 || suitability is null)
+            {
+                var sampleEntities = await _records.ListBySourceAsync(s.ProjectId, s.Id, maxRows: 2000, ct);
+                if (sampleEntities.Count == 0 && s.RecordCount > 0)
+                {
+                    // Legacy fallback if SourceId wasn't backfilled for a synthetic test row
+                    var fallbackProj = await _records.ListBatchAfterAsync(s.ProjectId, sourceId: null, split: null, null, null, 200, ct);
+                    sampleEntities = fallbackProj;
+                }
+
+                var sampleDicts = sampleEntities.Select(r => RecordData.Deserialize(r.DataJson)).ToList();
+                if (cols.Count == 0 && sampleDicts.Count > 0)
+                {
+                    var keys = sampleDicts.SelectMany(d => d.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+                    cols = keys.Select(k => new ColumnDefinition
+                    {
+                        Name = k,
+                        DisplayName = ColumnNameSanitizer.ToDisplayName(k, k),
+                        DataType = ColumnTypeInferrer.InferType(sampleDicts.Take(100).Select(d => d.TryGetValue(k, out var v) ? v : null))
+                    }).ToList();
+                }
+
+                suitability = DatasetSuitabilityAnalyzer.Analyze(s, projectTopic, cols, sampleDicts, s.RecordCount);
+
+                // Persist lazily computed columns & suitability so future reads are instant
+                var tracked = await _sources.GetByIdAsync(s.Id, ct);
+                if (tracked is not null)
+                {
+                    if (tracked.GetColumns().Count == 0 && cols.Count > 0)
+                        tracked.SetColumns(cols);
+                    tracked.SuitabilityJson = DatasetSuitabilityAnalyzer.Serialize(suitability);
+                    _sources.Update(tracked);
+                    dirty = true;
+                }
+            }
+
+            var latestFetch = await _sources.GetLatestFetchAsync(s.Id, ct);
+            var sourceDto = new SourceItemDto(
+                s.Id,
+                s.JobId,
+                s.Url,
+                s.Domain,
+                s.DiscoveryMethod,
+                s.Depth,
+                s.Status,
+                s.Attempts,
+                s.DocumentKind,
+                s.Title,
+                s.LastError,
+                s.RecordCount,
+                latestFetch?.Id,
+                latestFetch?.HttpStatus,
+                latestFetch?.ByteSize,
+                s.ProcessingStage,
+                s.CollectionMode,
+                s.DownloadMode,
+                s.SplitHint,
+                s.ExpectedRowCount,
+                s.VerifiedRowCount,
+                s.MalformedRowCount,
+                s.License,
+                s.OriginalFileName,
+                latestFetch?.ReusedCachedFile ?? false,
+                latestFetch?.Sha256);
+
+            results.Add(new CollectedDatasetSummaryDto(
+                s.Id,
+                s.ProjectId,
+                projectName,
+                projectTopic,
+                sourceDto,
+                cols,
+                suitability,
+                s.CreatedAt));
+        }
+
+        if (dirty)
+            await _uow.SaveChangesAsync(ct);
+
+        return Result<IReadOnlyList<CollectedDatasetSummaryDto>>.Success(results);
+    }
+
+    public async Task<Result> DeleteCollectedDatasetAsync(Guid sourceId, CancellationToken ct = default)
+    {
+        var source = await _sources.GetByIdAsync(sourceId, ct);
+        if (source is null)
+            return Result.Failure(ErrorCodes.NotFound, "Toplanan veri seti bulunamadı.");
+
+        var projResult = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, source.ProjectId, ct);
+        if (projResult.IsFailure)
+            return Result.Failure(projResult.ErrorCode!, projResult.ErrorMessage!);
+
+        var deletedProcessed = await _records.DeleteBySourceAsync(source.ProjectId, sourceId, ct);
+        var deletedRaw = await _rawRecords.DeleteBySourceAsync(source.ProjectId, sourceId, ct);
+        await _sources.DeleteByIdAsync(sourceId, ct);
+
+        var project = projResult.Value!;
+        project.UpdatedAt = _clock.UtcNow;
+        _projects.Update(project);
+        await _uow.SaveChangesAsync(ct);
+
+        await _audit.LogAsync("dataset.source_deleted", "Source", sourceId.ToString(), source.ProjectId, new
+        {
+            title = source.Title ?? source.OriginalFileName ?? source.Url,
+            url = source.Url,
+            deletedProcessed,
+            deletedRaw
+        }, ct);
+
+        return Result.Success();
+    }
+
     public async Task<Result<DatasetGridResponseDto>> QueryGridAsync(RecordGridQuery query, CancellationToken ct = default)
     {
         var projResult = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, query.ProjectId, ct);
@@ -96,9 +235,20 @@ public sealed class DatasetService : IDatasetService
             return Result<DatasetGridResponseDto>.Failure(projResult.ErrorCode!, projResult.ErrorMessage!);
 
         var project = projResult.Value!;
-        var columns = await GetColumnsAsync(project, ct);
+        var columns = await GetColumnsForQueryAsync(project, query.SourceId, ct);
 
         var paged = await _records.QueryGridAsync(query, ct);
+        if (columns.Count == 0 && paged.Items.Count > 0)
+        {
+            var sampleDicts = paged.Items.Take(50).Select(r => RecordData.Deserialize(r.DataJson)).ToList();
+            var keys = sampleDicts.SelectMany(d => d.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+            columns = keys.Select(k => new ColumnDefinition
+            {
+                Name = k,
+                DisplayName = ColumnNameSanitizer.ToDisplayName(k, k),
+                DataType = ColumnTypeInferrer.InferType(sampleDicts.Select(d => d.TryGetValue(k, out var v) ? v : null))
+            }).ToList();
+        }
         var rawIds = paged.Items.Where(r => r.RawRecordId.HasValue).Select(r => r.RawRecordId!.Value).Distinct().ToList();
         var sourceUrls = rawIds.Count > 0
             ? await _records.GetSourceUrlsAsync(rawIds, ct)
@@ -312,38 +462,115 @@ public sealed class DatasetService : IDatasetService
             return Result<(Stream, string, string)>.Failure(projResult.ErrorCode!, projResult.ErrorMessage!);
 
         var project = projResult.Value!;
-        var columns = await GetColumnsAsync(project, ct);
-
-        var exportQuery = new RecordGridQuery
+        string baseFileName = ServiceHelpers.SanitizeFileName(project.Name);
+        if (query.SourceId.HasValue)
         {
-            ProjectId = query.ProjectId,
-            Page = 1,
-            PageSize = 50_000,
-            SortColumn = query.SortColumn,
-            SortDesc = query.SortDesc,
-            Search = query.Search,
-            ColumnFilters = query.ColumnFilters,
-            Split = query.Split,
-            OnlyDuplicates = query.OnlyDuplicates
-        };
-        var paged = await _records.QueryGridAsync(exportQuery, ct);
+            var source = await _sources.GetByIdAsync(query.SourceId.Value, ct);
+            if (source is not null && source.ProjectId == project.Id)
+            {
+                var rawLabel = source.Title ?? source.OriginalFileName ?? project.Name;
+                baseFileName = ServiceHelpers.SanitizeFileName(Path.GetFileNameWithoutExtension(rawLabel));
+                if (string.IsNullOrWhiteSpace(baseFileName))
+                    baseFileName = ServiceHelpers.SanitizeFileName(project.Name);
+            }
+        }
+
+        var columns = await GetColumnsForQueryAsync(project, query.SourceId, ct);
+        var hasFilters = !string.IsNullOrWhiteSpace(query.Search)
+                         || query.ColumnFilters is { Count: > 0 }
+                         || query.Split.HasValue
+                         || query.OnlyDuplicates.HasValue
+                         || !string.IsNullOrWhiteSpace(query.SortColumn);
 
         var ms = new MemoryStream();
         await using (var writer = new StreamWriter(ms, new UTF8Encoding(true), leaveOpen: true))
         {
             var colNames = columns.Select(c => c.Name).ToList();
-            await writer.WriteLineAsync(string.Join(",", colNames.Select(ServiceHelpers.CsvEscape)));
-            foreach (var r in paged.Items)
+            var headerWritten = colNames.Count > 0;
+            if (headerWritten)
+                await writer.WriteLineAsync(string.Join(",", colNames.Select(ServiceHelpers.CsvEscape)));
+
+            if (!hasFilters)
             {
-                var values = RecordData.Deserialize(r.DataJson);
-                var cells = colNames.Select(c => values.TryGetValue(c, out var v) ? ServiceHelpers.CsvEscape(v) : string.Empty);
-                await writer.WriteLineAsync(string.Join(",", cells));
+                // Unlimited keyset streaming in safe sequential batches (never opens nested readers!)
+                const int BatchSize = 2000;
+                DateTimeOffset? afterCreatedAt = null;
+                Guid? afterId = null;
+
+                while (true)
+                {
+                    var batch = await _records.ListBatchAfterAsync(query.ProjectId, query.SourceId, split: null, afterCreatedAt, afterId, BatchSize, ct);
+                    if (batch.Count == 0)
+                        break;
+
+                    var last = batch[^1];
+                    afterCreatedAt = last.CreatedAt;
+                    afterId = last.Id;
+
+                    foreach (var r in batch)
+                    {
+                        var values = RecordData.Deserialize(r.DataJson);
+                        if (!headerWritten)
+                        {
+                            colNames = values.Keys.ToList();
+                            await writer.WriteLineAsync(string.Join(",", colNames.Select(ServiceHelpers.CsvEscape)));
+                            headerWritten = true;
+                        }
+                        var cells = colNames.Select(c => values.TryGetValue(c, out var v) ? ServiceHelpers.CsvEscape(v) : string.Empty);
+                        await writer.WriteLineAsync(string.Join(",", cells));
+                    }
+
+                    if (batch.Count < BatchSize)
+                        break;
+                }
             }
+            else
+            {
+                const int PageSize = 5000;
+                var page = 1;
+                while (true)
+                {
+                    var exportQuery = new RecordGridQuery
+                    {
+                        ProjectId = query.ProjectId,
+                        SourceId = query.SourceId,
+                        Page = page,
+                        PageSize = PageSize,
+                        SortColumn = query.SortColumn,
+                        SortDesc = query.SortDesc,
+                        Search = query.Search,
+                        ColumnFilters = query.ColumnFilters,
+                        Split = query.Split,
+                        OnlyDuplicates = query.OnlyDuplicates
+                    };
+                    var paged = await _records.QueryGridAsync(exportQuery, ct);
+                    if (paged.Items.Count == 0)
+                        break;
+
+                    foreach (var r in paged.Items)
+                    {
+                        var values = RecordData.Deserialize(r.DataJson);
+                        if (!headerWritten)
+                        {
+                            colNames = values.Keys.ToList();
+                            await writer.WriteLineAsync(string.Join(",", colNames.Select(ServiceHelpers.CsvEscape)));
+                            headerWritten = true;
+                        }
+                        var cells = colNames.Select(c => values.TryGetValue(c, out var v) ? ServiceHelpers.CsvEscape(v) : string.Empty);
+                        await writer.WriteLineAsync(string.Join(",", cells));
+                    }
+
+                    if (page >= paged.TotalPages)
+                        break;
+                    page++;
+                }
+            }
+
             await writer.FlushAsync(ct);
         }
         ms.Position = 0;
 
-        var fileName = $"{ServiceHelpers.SanitizeFileName(project.Name)}-filtered.csv";
+        var fileName = $"{baseFileName}.csv";
         return Result<(Stream, string, string)>.Success((ms, fileName, "text/csv; charset=utf-8"));
     }
 
@@ -489,5 +716,20 @@ public sealed class DatasetService : IDatasetService
             ? await _schemas.GetByIdAsync(project.CurrentSchemaId.Value, ct)
             : await _schemas.GetLatestAsync(project.Id, ct);
         return schema?.GetColumns() ?? [];
+    }
+
+    private async Task<IReadOnlyList<ColumnDefinition>> GetColumnsForQueryAsync(Project project, Guid? sourceId, CancellationToken ct)
+    {
+        if (sourceId.HasValue)
+        {
+            var source = await _sources.GetByIdAsync(sourceId.Value, ct);
+            if (source is not null && source.ProjectId == project.Id)
+            {
+                var srcCols = source.GetColumns();
+                if (srcCols.Count > 0)
+                    return srcCols;
+            }
+        }
+        return await GetColumnsAsync(project, ct);
     }
 }

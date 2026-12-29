@@ -21,6 +21,7 @@ public class RawRecord : BaseEntity
 public class DatasetRecord : BaseEntity
 {
     public Guid ProjectId { get; set; }
+    public Guid? SourceId { get; set; }
     public Guid? RawRecordId { get; set; }
     public string DataJson { get; set; } = "{}";
     public string ContentHash { get; set; } = string.Empty;
@@ -31,6 +32,7 @@ public class DatasetRecord : BaseEntity
     public Guid? UpdatedById { get; set; }
 
     public Project? Project { get; set; }
+    public Source? Source { get; set; }
     public RawRecord? RawRecord { get; set; }
 }
 

@@ -74,21 +74,39 @@ public sealed class VersionService : IVersionService
         using (var gzip = new GZipStream(ms, CompressionLevel.Optimal, leaveOpen: true))
         using (var writer = new StreamWriter(gzip, new UTF8Encoding(false), leaveOpen: true))
         {
-            await foreach (var r in _records.StreamByProjectAsync(projectId, ct: ct))
+            const int BatchSize = 2000;
+            DateTimeOffset? afterCreatedAt = null;
+            Guid? afterId = null;
+
+            while (true)
             {
-                var line = new SnapshotLine
+                var batch = await _records.ListBatchAfterAsync(projectId, sourceId: null, split: null, afterCreatedAt, afterId, BatchSize, ct);
+                if (batch.Count == 0)
+                    break;
+
+                var last = batch[^1];
+                afterCreatedAt = last.CreatedAt;
+                afterId = last.Id;
+
+                foreach (var r in batch)
                 {
-                    Id = r.Id,
-                    RawRecordId = r.RawRecordId,
-                    DataJson = r.DataJson,
-                    ContentHash = r.ContentHash,
-                    IsDuplicate = r.IsDuplicate,
-                    DuplicateOfId = r.DuplicateOfId,
-                    Split = r.Split,
-                    CreatedAt = r.CreatedAt
-                };
-                await writer.WriteLineAsync(JsonSerializer.Serialize(line, ResearchOptions.JsonOptions));
-                count++;
+                    var line = new SnapshotLine
+                    {
+                        Id = r.Id,
+                        RawRecordId = r.RawRecordId,
+                        DataJson = r.DataJson,
+                        ContentHash = r.ContentHash,
+                        IsDuplicate = r.IsDuplicate,
+                        DuplicateOfId = r.DuplicateOfId,
+                        Split = r.Split,
+                        CreatedAt = r.CreatedAt
+                    };
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(line, ResearchOptions.JsonOptions));
+                    count++;
+                }
+
+                if (batch.Count < BatchSize)
+                    break;
             }
             await writer.FlushAsync(ct);
         }

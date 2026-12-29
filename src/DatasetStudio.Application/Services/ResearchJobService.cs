@@ -14,6 +14,7 @@ public sealed class ResearchJobService : IResearchJobService
     private readonly IProjectRepository _projects;
     private readonly IJobEventRepository _events;
     private readonly ISourceRepository _sources;
+    private readonly ISchemaRepository _schemas;
     private readonly SchemaService _schemaService;
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -27,6 +28,7 @@ public sealed class ResearchJobService : IResearchJobService
         IProjectRepository projects,
         IJobEventRepository events,
         ISourceRepository sources,
+        ISchemaRepository schemas,
         SchemaService schemaService,
         IUnitOfWork uow,
         ICurrentUser currentUser,
@@ -39,6 +41,7 @@ public sealed class ResearchJobService : IResearchJobService
         _projects = projects;
         _events = events;
         _sources = sources;
+        _schemas = schemas;
         _schemaService = schemaService;
         _uow = uow;
         _currentUser = currentUser;
@@ -100,47 +103,64 @@ public sealed class ResearchJobService : IResearchJobService
         var project = projResult.Value!;
         var userId = _currentUser.UserId!.Value;
 
-        DatasetSchema schema;
-        if (request.NewColumns is { Count: > 0 })
-        {
-            var schemaRes = await _schemaService.CreateNextVersionAsync(project, request.NewColumns, ct);
-            if (schemaRes.IsFailure)
-                return Result<ResearchJobSummaryDto>.Failure(schemaRes.ErrorCode!, schemaRes.ErrorMessage!);
-            schema = schemaRes.Value!;
-        }
-        else
-        {
-            schema = await _schemaService.EnsureSchemaExistsAsync(project, ct);
-        }
+        ResearchJob? job = null;
+        Result<DatasetSchema>? schemaFailure = null;
 
-        var job = new ResearchJob
+        await _uow.ExecuteInTransactionAsync(async innerCt =>
         {
-            ProjectId = project.Id,
-            SchemaId = schema.Id,
-            Name = request.Name.Trim(),
-            Topic = string.IsNullOrWhiteSpace(request.Topic) ? project.Topic : request.Topic.Trim(),
-            Kind = JobKind.Research,
-            Status = ResearchJobStatus.Queued,
-            RequestedAction = RequestedAction.None,
-            CreatedById = userId,
-            CreatedAt = _clock.UtcNow
-        };
-        job.SetOptions(request.Options);
+            DatasetSchema schema;
+            if (request.NewColumns is { Count: > 0 })
+            {
+                var schemaRes = await _schemaService.CreateNextVersionAsync(project, request.NewColumns, innerCt);
+                if (schemaRes.IsFailure)
+                {
+                    schemaFailure = schemaRes;
+                    return;
+                }
+                schema = schemaRes.Value!;
+            }
+            else
+            {
+                schema = await _schemaService.EnsureSchemaExistsAsync(project, innerCt);
+            }
 
-        await _jobs.AddAsync(job, ct);
-        await _events.AddAsync(new JobEvent
-        {
-            JobId = job.Id,
-            Timestamp = _clock.UtcNow,
-            Level = EventLevel.Info,
-            Message = "Research job queued."
+            // Guarantee SchemaId really exists in DatasetSchemas before inserting ResearchJob (prevents FK 23503)
+            Guid? verifiedSchemaId = schema.Id != Guid.Empty && await _schemas.ExistsAsync(schema.Id, project.Id, innerCt)
+                ? schema.Id
+                : null;
+
+            job = new ResearchJob
+            {
+                ProjectId = project.Id,
+                SchemaId = verifiedSchemaId,
+                Name = request.Name.Trim(),
+                Topic = string.IsNullOrWhiteSpace(request.Topic) ? project.Topic : request.Topic.Trim(),
+                Kind = JobKind.Research,
+                Status = ResearchJobStatus.Queued,
+                RequestedAction = RequestedAction.None,
+                CreatedById = userId,
+                CreatedAt = _clock.UtcNow
+            };
+            job.SetOptions(request.Options);
+
+            await _jobs.AddAsync(job, innerCt);
+            await _events.AddAsync(new JobEvent
+            {
+                JobId = job.Id,
+                Timestamp = _clock.UtcNow,
+                Level = EventLevel.Info,
+                Message = "Research job queued."
+            }, innerCt);
+
+            project.UpdatedAt = _clock.UtcNow;
+            _projects.Update(project);
+            await _uow.SaveChangesAsync(innerCt);
         }, ct);
 
-        project.UpdatedAt = _clock.UtcNow;
-        _projects.Update(project);
-        await _uow.SaveChangesAsync(ct);
+        if (schemaFailure is not null)
+            return Result<ResearchJobSummaryDto>.Failure(schemaFailure.ErrorCode!, schemaFailure.ErrorMessage!);
 
-        await _audit.LogAsync("job.created", "ResearchJob", job.Id.ToString(), project.Id, new
+        await _audit.LogAsync("job.created", "ResearchJob", job!.Id.ToString(), project.Id, new
         {
             name = job.Name,
             topic = job.Topic,

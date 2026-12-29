@@ -23,6 +23,8 @@ public sealed class SourceRepository : ISourceRepository
         var collectionMode = source.CollectionMode.ToString();
         var downloadMode = source.DownloadMode.ToString();
         var now = source.CreatedAt == default ? DateTimeOffset.UtcNow : source.CreatedAt.ToUniversalTime();
+        var columnsJson = string.IsNullOrWhiteSpace(source.ColumnsJson) ? "[]" : source.ColumnsJson;
+        var suitabilityJson = string.IsNullOrWhiteSpace(source.SuitabilityJson) ? "{}" : source.SuitabilityJson;
 
         var affected = await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "Sources" (
@@ -32,7 +34,8 @@ public sealed class SourceRepository : ISourceRepository
                 "LastError", "RecordCount",
                 "ProcessingStage", "CollectionMode", "DownloadMode", "DatasetCandidateId",
                 "SplitHint", "ExpectedSizeBytes", "ExpectedRowCount", "VerifiedRowCount",
-                "MalformedRowCount", "License", "OriginalFileName"
+                "MalformedRowCount", "License", "OriginalFileName",
+                "ColumnsJson", "SuitabilityJson"
             )
             VALUES (
                 {source.Id}, {now}, {source.ProjectId}, {source.JobId}, {source.Url}, {source.NormalizedUrl}, {source.Domain},
@@ -41,7 +44,8 @@ public sealed class SourceRepository : ISourceRepository
                 {source.LastError}, {source.RecordCount},
                 {stage}, {collectionMode}, {downloadMode}, {source.DatasetCandidateId},
                 {source.SplitHint}, {source.ExpectedSizeBytes}, {source.ExpectedRowCount}, {source.VerifiedRowCount},
-                {source.MalformedRowCount}, {source.License}, {source.OriginalFileName}
+                {source.MalformedRowCount}, {source.License}, {source.OriginalFileName},
+                {columnsJson}::jsonb, {suitabilityJson}::jsonb
             )
             ON CONFLICT ("JobId", "NormalizedUrl") DO NOTHING
             """, ct);
@@ -183,9 +187,12 @@ public sealed class SourceRepository : ISourceRepository
 
     public async Task<IReadOnlyDictionary<DiscoveryMethod, int>> CountByDiscoveryMethodAsync(
         Guid? ownerId,
+        bool onlyAddedTables = true,
         CancellationToken ct = default)
     {
         var q = _db.Sources.AsNoTracking().AsQueryable();
+        if (onlyAddedTables)
+            q = q.Where(s => s.Status == SourceStatus.Done && s.RecordCount > 0 && s.Project != null && !s.Project.IsArchived);
         if (ownerId.HasValue)
             q = q.Where(s => s.Project != null && s.Project.OwnerId == ownerId.Value);
 
@@ -199,9 +206,12 @@ public sealed class SourceRepository : ISourceRepository
 
     public async Task<IReadOnlyDictionary<DocumentKind, int>> CountByDocumentKindAsync(
         Guid? ownerId,
+        bool onlyAddedTables = true,
         CancellationToken ct = default)
     {
         var q = _db.Sources.AsNoTracking().AsQueryable();
+        if (onlyAddedTables)
+            q = q.Where(s => s.Status == SourceStatus.Done && s.RecordCount > 0 && s.Project != null && !s.Project.IsArchived);
         if (ownerId.HasValue)
             q = q.Where(s => s.Project != null && s.Project.OwnerId == ownerId.Value);
 
@@ -255,5 +265,72 @@ public sealed class SourceRepository : ISourceRepository
         }
 
         return null;
+    }
+
+    public async Task<Source?> FindExistingInProjectAsync(
+        Guid projectId,
+        Guid? candidateId,
+        IReadOnlyCollection<string> normalizedUrls,
+        CancellationToken ct = default)
+    {
+        var urlList = normalizedUrls
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (!candidateId.HasValue && urlList.Count == 0)
+            return null;
+
+        var q = _db.Sources.AsNoTracking()
+            .Where(s => s.ProjectId == projectId &&
+                        ((s.Status == SourceStatus.Done && s.RecordCount > 0) ||
+                         ((s.Status == SourceStatus.Pending || s.Status == SourceStatus.Fetching) &&
+                          s.Job != null &&
+                          (s.Job.Status == ResearchJobStatus.Queued || s.Job.Status == ResearchJobStatus.Running || s.Job.Status == ResearchJobStatus.Paused))));
+
+        if (candidateId.HasValue && urlList.Count > 0)
+        {
+            var cid = candidateId.Value;
+            q = q.Where(s => s.DatasetCandidateId == cid || urlList.Contains(s.NormalizedUrl));
+        }
+        else if (candidateId.HasValue)
+        {
+            var cid = candidateId.Value;
+            q = q.Where(s => s.DatasetCandidateId == cid);
+        }
+        else
+        {
+            q = q.Where(s => urlList.Contains(s.NormalizedUrl));
+        }
+
+        return await q
+            .OrderByDescending(s => s.Status == SourceStatus.Done)
+            .ThenByDescending(s => s.CreatedAt)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    public Task<int> DeleteByIdAsync(Guid sourceId, CancellationToken ct = default)
+        => _db.Sources.Where(s => s.Id == sourceId).ExecuteDeleteAsync(ct);
+
+    public async Task<IReadOnlyList<Source>> ListCompletedDatasetsAsync(
+        Guid? ownerId,
+        Guid? projectId = null,
+        CancellationToken ct = default)
+    {
+        var q = _db.Sources.AsNoTracking()
+            .Include(s => s.Project)
+            .Where(s => s.Status == SourceStatus.Done && s.RecordCount > 0);
+
+        if (ownerId.HasValue)
+            q = q.Where(s => s.Project != null && s.Project.OwnerId == ownerId.Value && !s.Project.IsArchived);
+        else
+            q = q.Where(s => s.Project != null && !s.Project.IsArchived);
+
+        if (projectId.HasValue)
+            q = q.Where(s => s.ProjectId == projectId.Value);
+
+        return await q
+            .OrderByDescending(s => s.CreatedAt)
+            .ToListAsync(ct);
     }
 }

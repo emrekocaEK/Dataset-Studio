@@ -16,6 +16,7 @@ public sealed class ProjectsController : Controller
 {
     private readonly IProjectService _projectService;
     private readonly IResearchJobService _researchJobService;
+    private readonly IDatasetService _datasetService;
     private readonly IVersionService _versionService;
     private readonly IExportService _exportService;
     private readonly IHistoryService _historyService;
@@ -24,6 +25,7 @@ public sealed class ProjectsController : Controller
     public ProjectsController(
         IProjectService projectService,
         IResearchJobService researchJobService,
+        IDatasetService datasetService,
         IVersionService versionService,
         IExportService exportService,
         IHistoryService historyService,
@@ -31,6 +33,7 @@ public sealed class ProjectsController : Controller
     {
         _projectService = projectService;
         _researchJobService = researchJobService;
+        _datasetService = datasetService;
         _versionService = versionService;
         _exportService = exportService;
         _historyService = historyService;
@@ -112,6 +115,7 @@ public sealed class ProjectsController : Controller
 
         var project = detailResult.Value;
 
+        var collectedResult = await _datasetService.ListCollectedDatasetsAsync(id, ct);
         var jobsResult = await _researchJobService.ListAsync(projectId: id, ct: ct);
         var versionsResult = await _versionService.ListVersionsAsync(id, ct);
         var exportsResult = await _exportService.ListExportsAsync(id, ct);
@@ -126,6 +130,7 @@ public sealed class ProjectsController : Controller
         {
             Project = project,
             ActiveTab = activeTab,
+            CollectedDatasets = collectedResult.IsSuccess && collectedResult.Value is not null ? collectedResult.Value : [],
             Jobs = jobsResult.IsSuccess && jobsResult.Value is not null ? jobsResult.Value : [],
             Versions = versionsResult.IsSuccess && versionsResult.Value is not null ? versionsResult.Value : [],
             Exports = exportsResult.IsSuccess && exportsResult.Value is not null ? exportsResult.Value : [],

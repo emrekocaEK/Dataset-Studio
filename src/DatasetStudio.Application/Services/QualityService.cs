@@ -13,6 +13,7 @@ public sealed class QualityService : IQualityService
     private readonly IProjectRepository _projects;
     private readonly ISchemaRepository _schemas;
     private readonly IDatasetRecordRepository _records;
+    private readonly ISourceRepository _sources;
     private readonly IQualityReportRepository _reports;
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -23,6 +24,7 @@ public sealed class QualityService : IQualityService
         IProjectRepository projects,
         ISchemaRepository schemas,
         IDatasetRecordRepository records,
+        ISourceRepository sources,
         IQualityReportRepository reports,
         IUnitOfWork uow,
         ICurrentUser currentUser,
@@ -32,6 +34,7 @@ public sealed class QualityService : IQualityService
         _projects = projects;
         _schemas = schemas;
         _records = records;
+        _sources = sources;
         _reports = reports;
         _uow = uow;
         _currentUser = currentUser;
@@ -128,6 +131,103 @@ public sealed class QualityService : IQualityService
 
         var reports = await _reports.ListByProjectAsync(projectId, ct: ct);
         return Result<IReadOnlyList<QualityReportDto>>.Success(reports.Select(DeserializeReport).ToList());
+    }
+
+    public async Task<Result<IReadOnlyList<CollectedDatasetSummaryDto>>> GetProjectSuitabilityAsync(
+        Guid projectId,
+        bool forceRecompute = false,
+        CancellationToken ct = default)
+    {
+        var projResult = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, projectId, ct);
+        if (projResult.IsFailure)
+            return Result<IReadOnlyList<CollectedDatasetSummaryDto>>.Failure(projResult.ErrorCode!, projResult.ErrorMessage!);
+
+        var project = projResult.Value!;
+        Guid? ownerFilter = _currentUser.IsAdmin ? null : _currentUser.UserId;
+        var completedSources = await _sources.ListCompletedDatasetsAsync(ownerFilter, projectId, ct);
+
+        var results = new List<CollectedDatasetSummaryDto>(completedSources.Count);
+        var dirty = false;
+
+        foreach (var s in completedSources)
+        {
+            var cols = s.GetColumns();
+            var suitability = forceRecompute ? null : DatasetSuitabilityAnalyzer.Deserialize(s.SuitabilityJson);
+
+            if (suitability is null || cols.Count == 0)
+            {
+                var sampleEntities = await _records.ListBySourceAsync(projectId, s.Id, maxRows: 5000, ct);
+                var sampleDicts = sampleEntities.Select(r => RecordData.Deserialize(r.DataJson)).ToList();
+
+                if (cols.Count == 0 && sampleDicts.Count > 0)
+                {
+                    var keys = sampleDicts.SelectMany(d => d.Keys).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToList();
+                    cols = keys.Select(k => new ColumnDefinition
+                    {
+                        Name = k,
+                        DisplayName = Domain.Rules.ColumnNameSanitizer.ToDisplayName(k, k),
+                        DataType = ColumnTypeInferrer.InferType(sampleDicts.Take(100).Select(d => d.TryGetValue(k, out var v) ? v : null))
+                    }).ToList();
+                }
+
+                suitability = DatasetSuitabilityAnalyzer.Analyze(s, project.Topic, cols, sampleDicts, s.RecordCount);
+
+                var tracked = await _sources.GetByIdAsync(s.Id, ct);
+                if (tracked is not null)
+                {
+                    if (tracked.GetColumns().Count == 0 && cols.Count > 0)
+                        tracked.SetColumns(cols);
+                    tracked.SuitabilityJson = DatasetSuitabilityAnalyzer.Serialize(suitability);
+                    _sources.Update(tracked);
+                    dirty = true;
+                }
+            }
+
+            var latestFetch = await _sources.GetLatestFetchAsync(s.Id, ct);
+            var sourceDto = new SourceItemDto(
+                s.Id,
+                s.JobId,
+                s.Url,
+                s.Domain,
+                s.DiscoveryMethod,
+                s.Depth,
+                s.Status,
+                s.Attempts,
+                s.DocumentKind,
+                s.Title,
+                s.LastError,
+                s.RecordCount,
+                latestFetch?.Id,
+                latestFetch?.HttpStatus,
+                latestFetch?.ByteSize,
+                s.ProcessingStage,
+                s.CollectionMode,
+                s.DownloadMode,
+                s.SplitHint,
+                s.ExpectedRowCount,
+                s.VerifiedRowCount,
+                s.MalformedRowCount,
+                s.License,
+                s.OriginalFileName,
+                latestFetch?.ReusedCachedFile ?? false,
+                latestFetch?.Sha256);
+
+            results.Add(new CollectedDatasetSummaryDto(
+                s.Id,
+                s.ProjectId,
+                project.Name,
+                project.Topic,
+                sourceDto,
+                cols,
+                suitability,
+                s.CreatedAt));
+        }
+
+        if (dirty)
+            await _uow.SaveChangesAsync(ct);
+
+        return Result<IReadOnlyList<CollectedDatasetSummaryDto>>.Success(
+            results.OrderByDescending(r => r.Suitability.SuitabilityScore).ToList());
     }
 
     private static QualityReportDto DeserializeReport(QualityReport report)

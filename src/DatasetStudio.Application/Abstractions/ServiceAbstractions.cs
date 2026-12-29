@@ -51,6 +51,8 @@ public interface IDiscoveryService
 public interface IDatasetService
 {
     Task<Result<IReadOnlyList<DatasetListItemDto>>> ListDatasetsAsync(CancellationToken ct = default);
+    Task<Result<IReadOnlyList<CollectedDatasetSummaryDto>>> ListCollectedDatasetsAsync(Guid? projectId = null, CancellationToken ct = default);
+    Task<Result> DeleteCollectedDatasetAsync(Guid sourceId, CancellationToken ct = default);
     Task<Result<DatasetGridResponseDto>> QueryGridAsync(RecordGridQuery query, CancellationToken ct = default);
     Task<Result<DatasetRecordRowDto>> UpdateCellAsync(Guid projectId, Guid recordId, string column, string? value, CancellationToken ct = default);
     Task<Result<DatasetRecordRowDto>> AddRowAsync(Guid projectId, Dictionary<string, string?> values, CancellationToken ct = default);
@@ -80,6 +82,7 @@ public interface IQualityService
     Task<Result<QualityReportDto>> GenerateReportAsync(Guid projectId, CancellationToken ct = default);
     Task<Result<QualityReportDto>> GetReportAsync(Guid reportId, CancellationToken ct = default);
     Task<Result<IReadOnlyList<QualityReportDto>>> ListReportsAsync(Guid projectId, CancellationToken ct = default);
+    Task<Result<IReadOnlyList<CollectedDatasetSummaryDto>>> GetProjectSuitabilityAsync(Guid projectId, bool forceRecompute = false, CancellationToken ct = default);
 }
 
 public interface IExportService

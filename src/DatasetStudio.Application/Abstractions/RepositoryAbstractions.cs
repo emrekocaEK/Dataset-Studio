@@ -7,6 +7,7 @@ namespace DatasetStudio.Application.Abstractions;
 public interface IUnitOfWork
 {
     Task<int> SaveChangesAsync(CancellationToken ct = default);
+    Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken ct = default);
 }
 
 public interface IProjectRepository
@@ -24,6 +25,7 @@ public interface ISchemaRepository
     Task<DatasetSchema?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<DatasetSchema?> GetLatestAsync(Guid projectId, CancellationToken ct = default);
     Task<IReadOnlyList<DatasetSchema>> ListByProjectAsync(Guid projectId, CancellationToken ct = default);
+    Task<bool> ExistsAsync(Guid schemaId, Guid? projectId = null, CancellationToken ct = default);
     Task AddAsync(DatasetSchema schema, CancellationToken ct = default);
 }
 
@@ -74,9 +76,12 @@ public interface ISourceRepository
     Task<SourceFetch?> GetLatestFetchAsync(Guid sourceId, CancellationToken ct = default);
     Task<SourceFetch?> GetFetchByIdAsync(Guid fetchId, CancellationToken ct = default);
     void Update(Source source);
-    Task<IReadOnlyDictionary<DiscoveryMethod, int>> CountByDiscoveryMethodAsync(Guid? ownerId, CancellationToken ct = default);
-    Task<IReadOnlyDictionary<DocumentKind, int>> CountByDocumentKindAsync(Guid? ownerId, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<DiscoveryMethod, int>> CountByDiscoveryMethodAsync(Guid? ownerId, bool onlyAddedTables = true, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<DocumentKind, int>> CountByDocumentKindAsync(Guid? ownerId, bool onlyAddedTables = true, CancellationToken ct = default);
     Task<SourceFetch?> FindVerifiedCachedFetchAsync(Guid? projectId, string? normalizedUrl, string? expectedChecksum, CancellationToken ct = default);
+    Task<Source?> FindExistingInProjectAsync(Guid projectId, Guid? candidateId, IReadOnlyCollection<string> normalizedUrls, CancellationToken ct = default);
+    Task<int> DeleteByIdAsync(Guid sourceId, CancellationToken ct = default);
+    Task<IReadOnlyList<Source>> ListCompletedDatasetsAsync(Guid? ownerId, Guid? projectId = null, CancellationToken ct = default);
 }
 
 public interface IDatasetCandidateRepository
@@ -95,11 +100,13 @@ public interface IRawRecordRepository
     Task<RawRecord?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<int> CountByProjectAsync(Guid projectId, CancellationToken ct = default);
     Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default);
+    Task<int> DeleteBySourceAsync(Guid projectId, Guid sourceId, CancellationToken ct = default);
 }
 
 public sealed class RecordGridQuery
 {
     public Guid ProjectId { get; set; }
+    public Guid? SourceId { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 50;
     public string? SortColumn { get; set; }
@@ -116,10 +123,13 @@ public interface IDatasetRecordRepository
     Task<DatasetRecord?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<PagedResult<DatasetRecord>> QueryGridAsync(RecordGridQuery query, CancellationToken ct = default);
     Task<IReadOnlyList<DatasetRecord>> ListAllByProjectAsync(Guid projectId, DataSplit? split = null, CancellationToken ct = default);
+    Task<IReadOnlyList<DatasetRecord>> ListBatchAfterAsync(Guid projectId, Guid? sourceId, DataSplit? split, DateTimeOffset? afterCreatedAt, Guid? afterId, int batchSize, CancellationToken ct = default);
+    Task<IReadOnlyList<DatasetRecord>> ListBySourceAsync(Guid projectId, Guid sourceId, int maxRows = 50_000, CancellationToken ct = default);
     IAsyncEnumerable<DatasetRecord> StreamByProjectAsync(Guid projectId, DataSplit? split = null, CancellationToken ct = default);
     Task<int> CountAsync(Guid? ownerId = null, Guid? projectId = null, CancellationToken ct = default);
     Task<int> DeleteByIdsAsync(Guid projectId, IReadOnlyCollection<Guid> ids, CancellationToken ct = default);
     Task<int> DeleteByProjectAsync(Guid projectId, CancellationToken ct = default);
+    Task<int> DeleteBySourceAsync(Guid projectId, Guid sourceId, CancellationToken ct = default);
     Task<int> DropJsonKeyAsync(Guid projectId, string column, CancellationToken ct = default);
     Task ReplaceAllForProjectAsync(Guid projectId, IReadOnlyList<DatasetRecord> newRecords, CancellationToken ct = default);
     Task<IReadOnlyDictionary<Guid, string>> GetSourceUrlsAsync(IEnumerable<Guid> rawRecordIds, CancellationToken ct = default);

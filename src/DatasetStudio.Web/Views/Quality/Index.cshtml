@@ -1,127 +1,135 @@
 @model QualityIndexViewModel
 @{
-    ViewData["Title"] = L["quality.title"].Value;
-    string ScoreBadgeClass(double score) => score >= 85 ? "ds-badge-emerald" : score >= 65 ? "ds-badge-amber" : "ds-badge-rose";
+    ViewData["Title"] = "Uygunluk & ML/DL Model Analizi";
+
+    string ScoreBadge(double score) => score >= 80 ? "ds-badge-emerald" : score >= 60 ? "ds-badge-amber" : "ds-badge-rose";
+    string ParadigmBadge(string paradigm) => paradigm switch
+    {
+        "DeepLearning" => "ds-badge-purple",
+        "HybridMlAndDl" => "ds-badge-cyan",
+        _ => "ds-badge-blue"
+    };
 }
 
-@await Html.PartialAsync("_PageHeader", (L["quality.title"].Value, (string?)L["quality.subtitle"].Value, (string?)null, (string?)null, (string?)null))
+<partial name="_PageHeader" model='("Veri Seti Uygunluk & Model Analizi", (string?)"Toplanan veri setlerini yan yana karşılaştırın: neden tercih edilmeli, artıları/eksileri, veri çeşitliliği ve Makine Öğrenmesi (ML) vs. Derin Öğrenme (DL) uygunluğu.", (string?)null, (string?)null, (string?)null)' />
 
 @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
 {
-    @await Html.PartialAsync("_ErrorState", (L["common.errorTitle"].Value, Model.ErrorMessage, Url.Action("Index", "Quality", new { projectId = Model.SelectedProjectId })))
+    <partial name="_ErrorState" model='(L["common.errorTitle"].Value, Model.ErrorMessage, Url.Action("Index", "Quality", new { projectId = Model.SelectedProjectId }))' />
 }
 else if (Model.Projects.Count == 0)
 {
     <div class="ds-card">
-        @await Html.PartialAsync("_EmptyState", (L["quality.noProjectsTitle"].Value, L["quality.noProjectsDesc"].Value, "bi-shield-check", L["quality.createProject"].Value, "/Projects/Create"))
+        <partial name="_EmptyState" model='("Henüz proje yok", "Önce bir proje oluşturup araştırma başlatın; toplanan her veri seti otomatik analiz edilecektir.", "bi-shield-check", "Proje Oluştur", "/Projects/Create")' />
     </div>
 }
 else
 {
     <!-- Toolbar -->
-    <div class="ds-toolbar">
+    <div class="ds-toolbar flex-wrap gap-2">
         <form method="get" action="/Quality" class="d-flex flex-wrap align-items-center gap-2">
             <label for="qualityProjectSelect" class="form-label mb-0 me-1 d-flex align-items-center gap-1">
                 <i class="bi bi-folder2-open text-primary"></i>
-                <span>@L["quality.projectLabel"]</span>
+                <span>Proje:</span>
             </label>
-            <select id="qualityProjectSelect" name="projectId" class="form-select form-select-sm" style="min-width:240px;" onchange="this.form.submit()">
+            <select id="qualityProjectSelect" name="projectId" class="form-select form-select-sm" style="min-width:260px;" onchange="this.form.submit()">
                 @foreach (var p in Model.Projects)
                 {
-                    <option value="@p.Id" selected="@(p.Id == Model.SelectedProjectId)">@p.Name (@p.RecordCount)</option>
+                    <option value="@p.Id" selected="@(p.Id == Model.SelectedProjectId)">@p.Name (@p.RecordCount.ToString("N0") kayıt)</option>
                 }
             </select>
         </form>
-        <form asp-controller="Quality" asp-action="Generate" method="post" class="m-0" data-loading>
-            @Html.AntiForgeryToken()
-            <input type="hidden" name="projectId" value="@Model.SelectedProjectId" />
-            <button type="submit" class="ds-btn-gradient">
-                <i class="bi bi-shield-plus"></i>
-                <span>@L["quality.generateButton"]</span>
-            </button>
-        </form>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="/ResearchJobs/New?projectId=@Model.SelectedProjectId&topic=@Uri.EscapeDataString(Model.SelectedProjectTopic ?? "")" class="ds-btn-soft text-decoration-none">
+                <i class="bi bi-plus-lg"></i><span>Bu Projede Araştırma Başlat</span>
+            </a>
+            <form asp-controller="Quality" asp-action="RefreshSuitability" method="post" class="m-0" data-loading>
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="projectId" value="@Model.SelectedProjectId" />
+                <button type="submit" class="ds-btn-gradient">
+                    <i class="bi bi-arrow-clockwise"></i><span>Analizi Yenile</span>
+                </button>
+            </form>
+        </div>
     </div>
 
-    @if (Model.Reports.Count == 0)
+    @if (Model.CollectedDatasets.Count == 0)
     {
         <div class="ds-card">
-            @await Html.PartialAsync("_EmptyState", (L["quality.noReportsTitle"].Value, L["quality.noReportsDesc"].Value, "bi-clipboard2-data", (string?)null, (string?)null))
+            <partial name="_EmptyState" model='("Bu projede henüz analiz edilecek veri seti yok", "Yeni bir araştırma başlatarak açık veri platformlarından ve webden veri seti toplayın; her veri seti için otomatik artı/eksi ve ML/DL analizi üretilecektir.", "bi-bar-chart-line", "Araştırma Başlat", $"/ResearchJobs/New?projectId={Model.SelectedProjectId}")' />
         </div>
     }
     else
     {
-        @if (Model.LatestReport is not null)
-        {
-            var latest = Model.LatestReport;
-            var ratingText = latest.OverallScore >= 85
-                ? L["quality.report.rating.excellent"].Value
-                : latest.OverallScore >= 65
-                    ? L["quality.report.rating.good"].Value
-                    : L["quality.report.rating.attention"].Value;
-
-            <div class="ds-card mb-4">
-                <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
-                    <div class="d-flex align-items-center gap-3">
-                        <div class="ds-kpi-icon ds-kpi-icon-emerald" style="width:52px;height:52px;font-size:1.5rem;">
-                            <i class="bi bi-shield-check"></i>
-                        </div>
-                        <div>
-                            <div class="d-flex align-items-center gap-2 mb-1">
-                                <h5 class="fw-bold mb-0">@Model.SelectedProjectName</h5>
-                                <span class="ds-badge ds-badge-blue">@L["quality.report.latestBadge"]</span>
-                                <span class="ds-badge @ScoreBadgeClass(latest.OverallScore)">@latest.OverallScore.ToString("0.0", CultureInfo.CurrentCulture) / 100 · @ratingText</span>
-                            </div>
-                            <div class="small text-muted">
-                                @string.Format(CultureInfo.CurrentCulture, L["quality.report.recordsSummary"].Value, latest.RecordCount)
-                                · @string.Format(CultureInfo.CurrentCulture, L["quality.report.duplicatesSummary"].Value, latest.DuplicateCount, latest.DuplicatePercent.ToString("0.0", CultureInfo.CurrentCulture))
-                                · @latest.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)
-                            </div>
-                        </div>
+        <!-- Side-by-Side Comparison Matrix -->
+        <div class="ds-card mb-4">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold mb-0">Veri Seti Karşılaştırma Tablosu</h5>
+                    <div class="small text-muted">
+                        @Model.SelectedProjectName
+                        @if (!string.IsNullOrWhiteSpace(Model.SelectedProjectTopic))
+                        {
+                            <span>· Konu: <strong>@Model.SelectedProjectTopic</strong></span>
+                        }
+                        · @Model.CollectedDatasets.Count veri seti uygunluk puanına göre sıralandı.
                     </div>
-                    <a href="/Quality/Report/@latest.Id" class="ds-btn-soft text-decoration-none">
-                        <i class="bi bi-box-arrow-up-right"></i>
-                        <span>@L["quality.col.view"]</span>
-                    </a>
                 </div>
             </div>
-        }
 
-        <div class="ds-card">
-            <h5 class="fw-bold mb-3">@L["quality.historyHeading"]</h5>
             <div class="ds-table-wrap">
-                <table class="ds-table">
+                <table class="ds-table align-middle">
                     <thead>
                         <tr>
-                            <th>@L["quality.col.score"]</th>
-                            <th>@L["quality.report.completeness"]</th>
-                            <th>@L["quality.report.validity"]</th>
-                            <th>@L["quality.report.uniqueness"]</th>
-                            <th>@L["quality.col.records"]</th>
-                            <th>@L["quality.col.duplicates"]</th>
-                            <th>@L["quality.col.createdAt"]</th>
-                            <th class="text-end">@L["common.actions"]</th>
+                            <th>Veri Seti &amp; Kaynak</th>
+                            <th class="text-end">Veri Sayısı &amp; Ölçek</th>
+                            <th class="text-center">Özellik &amp; Çeşitlilik</th>
+                            <th class="text-center">Doluluk</th>
+                            <th>ML mi / Derin Öğrenme mi?</th>
+                            <th>Önerilen Modeller</th>
+                            <th class="text-center">Puan</th>
+                            <th class="text-end">İşlemler</th>
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var r in Model.Reports)
+                        @foreach (var ds in Model.CollectedDatasets)
                         {
+                            var suit = ds.Suitability;
                             <tr>
                                 <td>
-                                    <span class="ds-badge @ScoreBadgeClass(r.OverallScore)">
-                                        @r.OverallScore.ToString("0.0", CultureInfo.CurrentCulture)
-                                    </span>
+                                    <a href="#source-@ds.SourceId" class="fw-semibold text-decoration-none d-block text-truncate" style="color:var(--ds-text);max-width:250px;" title="@suit.Title">@suit.Title</a>
+                                    <div class="d-flex align-items-center gap-2 mt-1">
+                                        <span class="ds-badge ds-badge-slate" style="font-size:0.68rem;">@suit.Platform</span>
+                                        <a href="@suit.SourceUrl" target="_blank" rel="noopener noreferrer" class="small text-decoration-none">
+                                            Kaynağa Git <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                                        </a>
+                                    </div>
                                 </td>
-                                <td>@r.CompletenessScore.ToString("0.0", CultureInfo.CurrentCulture)%</td>
-                                <td>@r.ValidityScore.ToString("0.0", CultureInfo.CurrentCulture)%</td>
-                                <td>@r.UniquenessScore.ToString("0.0", CultureInfo.CurrentCulture)%</td>
-                                <td class="fw-medium">@r.RecordCount.ToString("N0", CultureInfo.CurrentCulture)</td>
-                                <td>@r.DuplicateCount.ToString("N0", CultureInfo.CurrentCulture)</td>
-                                <td class="text-muted small">@r.CreatedAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</td>
-                                <td class="text-end">
-                                    <a href="/Quality/Report/@r.Id" class="ds-btn-soft btn-sm py-1 px-2 text-decoration-none">
-                                        <i class="bi bi-graph-up"></i>
-                                        <span>@L["quality.col.view"]</span>
-                                    </a>
+                                <td class="text-end text-nowrap">
+                                    <div class="fw-bold">@suit.RowCount.ToString("N0") satır</div>
+                                    <div class="small text-muted">@suit.ScaleTier</div>
+                                </td>
+                                <td class="text-center text-nowrap">
+                                    <div class="fw-semibold">@suit.ColumnCount sütun</div>
+                                    <div class="small text-muted">Çeşitlilik: @suit.DiversityScore.ToString("0")/100</div>
+                                </td>
+                                <td class="text-center fw-semibold">%@suit.CompletenessPercent.ToString("0.0")</td>
+                                <td>
+                                    <span class="ds-badge @ParadigmBadge(suit.PrimaryParadigm)">@suit.PrimaryParadigmTitle</span>
+                                </td>
+                                <td class="small text-muted" style="max-width:210px;">@string.Join(", ", suit.RecommendedModels.Take(3))</td>
+                                <td class="text-center">
+                                    <span class="ds-badge @ScoreBadge(suit.SuitabilityScore)">@suit.SuitabilityScore.ToString("0.0")</span>
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    <div class="d-inline-flex gap-1">
+                                        <a href="/Datasets/Details/@ds.ProjectId?sourceId=@ds.SourceId" class="ds-btn-soft py-1 px-2 small text-decoration-none" title="Tabloyu İncele">
+                                            <i class="bi bi-table"></i>
+                                        </a>
+                                        <a href="/Datasets/DownloadCsv/@ds.ProjectId?sourceId=@ds.SourceId" class="ds-btn-gradient py-1 px-2 small text-decoration-none" title="CSV İndir">
+                                            <i class="bi bi-download"></i>
+                                        </a>
+                                    </div>
                                 </td>
                             </tr>
                         }
@@ -129,5 +137,199 @@ else
                 </table>
             </div>
         </div>
+
+        <!-- Detailed Cards Per Collected Dataset -->
+        <div class="d-flex flex-column gap-4">
+            @foreach (var ds in Model.CollectedDatasets)
+            {
+                var suit = ds.Suitability;
+                <div class="ds-card p-4" id="source-@ds.SourceId">
+                    <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-3 pb-3 border-bottom" style="border-color:var(--ds-border)!important;">
+                        <div class="min-w-0">
+                            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                <span class="ds-badge ds-badge-slate">@suit.Platform</span>
+                                <span class="ds-badge ds-badge-slate">@suit.Format.ToString().ToUpperInvariant()</span>
+                                @if (!string.IsNullOrWhiteSpace(suit.License))
+                                {
+                                    <span class="ds-badge ds-badge-slate"><i class="bi bi-file-earmark-text"></i> @suit.License</span>
+                                }
+                                <span class="ds-badge @ScoreBadge(suit.SuitabilityScore)">@suit.SuitabilityScore.ToString("0.0") / 100 · @suit.SuitabilityTier</span>
+                            </div>
+                            <h4 class="fw-bold mb-1">@suit.Title</h4>
+                            <a href="@suit.SourceUrl" target="_blank" rel="noopener noreferrer" class="small text-decoration-none d-inline-flex align-items-center gap-1">
+                                <i class="bi bi-box-arrow-up-right"></i><span>@suit.SourceUrl</span>
+                            </a>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <a href="/Datasets/Details/@ds.ProjectId?sourceId=@ds.SourceId" class="ds-btn-soft small text-decoration-none">
+                                <i class="bi bi-table"></i><span>Tabloyu İncele</span>
+                            </a>
+                            <a href="/Datasets/DownloadCsv/@ds.ProjectId?sourceId=@ds.SourceId" class="ds-btn-gradient small text-decoration-none">
+                                <i class="bi bi-download"></i><span>CSV İndir</span>
+                            </a>
+                            <form method="post" action="/Datasets/DeleteSource/@ds.SourceId" class="m-0" data-ds-confirm-delete-source="@suit.Title">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="returnUrl" value="/Quality?projectId=@ds.ProjectId" />
+                                <button type="submit" class="ds-btn-soft small text-danger">
+                                    <i class="bi bi-trash3"></i><span>Sil</span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Why Choose -->
+                    <div class="p-3 rounded-4 mb-4" style="background:var(--ds-gradient-soft);border:1px solid rgba(59,130,246,0.22);">
+                        <div class="fw-bold small text-primary mb-1"><i class="bi bi-compass me-1"></i>Neden Tercih Edilmeli?</div>
+                        <div class="small">@suit.WhyChoose</div>
+                    </div>
+
+                    <!-- Metrics Row -->
+                    <div class="row g-2 mb-4 text-center">
+                        <div class="col-6 col-md-2">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold">@suit.RowCount.ToString("N0")</div>
+                                <div class="text-muted" style="font-size:0.7rem;">Toplam Kayıt</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold">@suit.UniqueRowCount.ToString("N0")</div>
+                                <div class="text-muted" style="font-size:0.7rem;">Benzersiz Kayıt</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold">@suit.ColumnCount</div>
+                                <div class="text-muted" style="font-size:0.7rem;">Özellik / Sütun</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold">%@suit.CompletenessPercent.ToString("0.0")</div>
+                                <div class="text-muted" style="font-size:0.7rem;">Doluluk</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold">@suit.DiversityScore.ToString("0")/100</div>
+                                <div class="text-muted" style="font-size:0.7rem;">@suit.DiversityLabel</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="p-2 rounded-3" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold">%@suit.DuplicatePercent.ToString("0.0")</div>
+                                <div class="text-muted" style="font-size:0.7rem;">Tekrar Oranı</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Pros & Cons -->
+                    <div class="row g-3 mb-4">
+                        <div class="col-12 col-lg-6">
+                            <div class="p-3 rounded-4 h-100" style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.25);">
+                                <div class="fw-bold small text-success mb-2"><i class="bi bi-check-circle-fill me-1"></i>Faydaları / Güçlü Yönleri (Artıları)</div>
+                                <ul class="small mb-0 ps-3 d-flex flex-column gap-1">
+                                    @foreach (var pro in suit.Pros)
+                                    {
+                                        <li>@pro</li>
+                                    }
+                                </ul>
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-6">
+                            <div class="p-3 rounded-4 h-100" style="background:rgba(245,158,11,0.07);border:1px solid rgba(245,158,11,0.28);">
+                                <div class="fw-bold small text-warning-emphasis mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i>Zararları / Riskleri ve Kısıtları (Eksileri)</div>
+                                <ul class="small mb-0 ps-3 d-flex flex-column gap-1">
+                                    @foreach (var con in suit.Cons)
+                                    {
+                                        <li>@con</li>
+                                    }
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ML vs DL Recommendation + Diversity Details -->
+                    <div class="row g-3">
+                        <div class="col-12 col-lg-7">
+                            <div class="p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                                    <span class="fw-bold small"><i class="bi bi-cpu me-1 text-primary"></i>Hangi Model Eğitimlerinde Kullanılabilir?</span>
+                                    <span class="ds-badge @ParadigmBadge(suit.PrimaryParadigm)">@suit.PrimaryParadigmTitle</span>
+                                </div>
+                                <p class="small text-muted mb-2">@suit.ParadigmExplanation</p>
+                                <div class="mb-2">
+                                    <span class="small fw-semibold me-1">Önerilen Modeller:</span>
+                                    @foreach (var m in suit.RecommendedModels)
+                                    {
+                                        <span class="ds-badge ds-badge-blue me-1 mb-1">@m</span>
+                                    }
+                                </div>
+                                <div>
+                                    <span class="small fw-semibold me-1">Uygun Görevler:</span>
+                                    @foreach (var task in suit.ApplicableTasks)
+                                    {
+                                        <span class="ds-badge ds-badge-slate me-1 mb-1">@task</span>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-5">
+                            <div class="p-3 rounded-4 h-100" style="background:var(--ds-surface-subtle);border:1px solid var(--ds-border);">
+                                <div class="fw-bold small mb-2"><i class="bi bi-layers me-1 text-primary"></i>Veri Yapısı &amp; Python Notları</div>
+                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                    @if (suit.NumericColumnCount > 0) { <span class="ds-badge ds-badge-cyan">@suit.NumericColumnCount Sayısal</span> }
+                                    @if (suit.CategoricalColumnCount > 0) { <span class="ds-badge ds-badge-purple">@suit.CategoricalColumnCount Kategorik</span> }
+                                    @if (suit.TextColumnCount > 0) { <span class="ds-badge ds-badge-blue">@suit.TextColumnCount Metin</span> }
+                                    @if (suit.BooleanColumnCount > 0) { <span class="ds-badge ds-badge-emerald">@suit.BooleanColumnCount Mantıksal</span> }
+                                    @if (suit.DateColumnCount > 0) { <span class="ds-badge ds-badge-amber">@suit.DateColumnCount Tarih</span> }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(suit.InferredTargetColumn))
+                                {
+                                    <div class="small mb-1">
+                                        <strong>Tahmini Hedef Sütun:</strong> <code>@suit.InferredTargetColumn</code>
+                                        @if (!string.IsNullOrWhiteSpace(suit.TargetDistributionSummary))
+                                        {
+                                            <div class="text-muted">@suit.TargetDistributionSummary</div>
+                                        }
+                                    </div>
+                                }
+                                @if (suit.DropCandidateColumns.Count > 0)
+                                {
+                                    <div class="small mt-2">
+                                        <strong>Python'da çıkarılabilecek sütunlar (ID/URL/Sabit):</strong>
+                                        <span class="text-muted">@string.Join(", ", suit.DropCandidateColumns)</span>
+                                    </div>
+                                }
+                                @if (suit.HighMissingColumns.Count > 0)
+                                {
+                                    <div class="small mt-1">
+                                        <strong>Eksik verisi yüksek sütunlar:</strong>
+                                        <span class="text-danger">@string.Join(", ", suit.HighMissingColumns)</span>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    @section Scripts {
+        <script>
+            document.querySelectorAll('form[data-ds-confirm-delete-source]').forEach(form => {
+                form.addEventListener('submit', async e => {
+                    e.preventDefault();
+                    const title = form.dataset.dsConfirmDeleteSource || '';
+                    const ok = await window.DS.confirm(
+                        'Veri Setini Sil',
+                        `"${title}" veri seti ve tüm kayıtları silinecek. Diğer veri setleri etkilenmez.`,
+                        { confirmText: 'Sil', cancelText: 'İptal', danger: true }
+                    );
+                    if (ok) form.submit();
+                });
+            });
+        </script>
     }
 }

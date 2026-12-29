@@ -239,28 +239,29 @@ public sealed class ExportService : IExportService
         RowCounter counter,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        var buffer = new List<DatasetRecord>(256);
-        await foreach (var r in _records.StreamByProjectAsync(projectId, split, ct))
-        {
-            buffer.Add(r);
-            if (buffer.Count >= 256)
-            {
-                foreach (var row in await ResolveBatchAsync(buffer, ct))
-                {
-                    counter.Count++;
-                    yield return row;
-                }
-                buffer.Clear();
-            }
-        }
+        const int BatchSize = 1000;
+        DateTimeOffset? afterCreatedAt = null;
+        Guid? afterId = null;
 
-        if (buffer.Count > 0)
+        while (true)
         {
-            foreach (var row in await ResolveBatchAsync(buffer, ct))
+            // Each batch materializes and closes its NpgsqlDataReader BEFORE ResolveBatchAsync executes GetSourceUrlsAsync.
+            var batch = await _records.ListBatchAfterAsync(projectId, sourceId: null, split, afterCreatedAt, afterId, BatchSize, ct);
+            if (batch.Count == 0)
+                break;
+
+            var last = batch[^1];
+            afterCreatedAt = last.CreatedAt;
+            afterId = last.Id;
+
+            foreach (var row in await ResolveBatchAsync(batch.ToList(), ct))
             {
                 counter.Count++;
                 yield return row;
             }
+
+            if (batch.Count < BatchSize)
+                break;
         }
     }
 

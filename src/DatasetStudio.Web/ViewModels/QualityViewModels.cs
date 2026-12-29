@@ -7,7 +7,9 @@ public sealed class QualityIndexViewModel
     public IReadOnlyList<ProjectSummaryDto> Projects { get; set; } = [];
     public Guid? SelectedProjectId { get; set; }
     public string? SelectedProjectName { get; set; }
+    public string? SelectedProjectTopic { get; set; }
     public int RecordCount { get; set; }
+    public IReadOnlyList<CollectedDatasetSummaryDto> CollectedDatasets { get; set; } = [];
     public IReadOnlyList<QualityReportDto> Reports { get; set; } = [];
     public QualityReportDto? LatestReport { get; set; }
     public string? ErrorMessage { get; set; }

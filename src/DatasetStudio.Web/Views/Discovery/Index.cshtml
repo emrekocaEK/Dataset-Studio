@@ -34,10 +34,10 @@
     </a>
 </div>
 
-<!-- 3 Collection Method Tabs -->
+<!-- 2 Focused MVP Collection Method Tabs -->
 <ul class="nav nav-pills gap-2 mb-4" id="ds-discovery-tabs" role="tablist">
     <li class="nav-item" role="presentation">
-        <button class="nav-link rounded-pill px-4 fw-semibold @(activeTab == "datasets" ? "active" : "")"
+        <button class="nav-link rounded-pill px-4 fw-semibold @(activeTab == "datasets" || activeTab == "files" ? "active" : "")"
                 id="tab-datasets-btn" data-bs-toggle="pill" data-bs-target="#pane-datasets" type="button" role="tab">
             <i class="bi bi-database-check me-1"></i> @L["discovery.tabs.datasets"]
         </button>
@@ -48,17 +48,11 @@
             <i class="bi bi-globe2 me-1"></i> @L["discovery.tabs.web"]
         </button>
     </li>
-    <li class="nav-item" role="presentation">
-        <button class="nav-link rounded-pill px-4 fw-semibold @(activeTab == "files" ? "active" : "")"
-                id="tab-files-btn" data-bs-toggle="pill" data-bs-target="#pane-files" type="button" role="tab">
-            <i class="bi bi-cloud-arrow-up me-1"></i> @L["discovery.tabs.files"]
-        </button>
-    </li>
 </ul>
 
 <div class="tab-content" id="ds-discovery-tab-content">
     <!-- ==================== TAB A: READY DATASETS ==================== -->
-    <div class="tab-pane fade @(activeTab == "datasets" ? "show active" : "")" id="pane-datasets" role="tabpanel">
+    <div class="tab-pane fade @(activeTab == "datasets" || activeTab == "files" ? "show active" : "")" id="pane-datasets" role="tabpanel">
         <div class="ds-card mb-3">
             <div class="d-flex align-items-center gap-2 mb-3">
                 <span class="ds-kpi-icon ds-kpi-icon-blue" style="width:40px;height:40px;">
@@ -72,28 +66,25 @@
 
             <form id="ds-catalog-search-form" class="row g-3 align-items-end">
                 @Html.AntiForgeryToken()
-                <div class="col-12 col-md-5">
+                <div class="col-12 col-md-7">
                     <label class="form-label" for="ds-catalog-topic">@L["discovery.search.topicLabel"] *</label>
                     <input type="text" id="ds-catalog-topic" class="form-control" value="@Model.InitialTopic"
                            placeholder="@L["discovery.search.topicPlaceholder"]" required />
+                    <input type="hidden" id="ds-catalog-columns" value="" />
                 </div>
-                <div class="col-12 col-md-4">
-                    <label class="form-label" for="ds-catalog-columns">@L["discovery.catalog.columnsLabel"]</label>
-                    <input type="text" id="ds-catalog-columns" class="form-control"
-                           placeholder="@L["discovery.catalog.columnsPlaceholder"]" />
-                </div>
-                <div class="col-8 col-md-2">
+                <div class="col-8 col-md-3">
                     <label class="form-label" for="ds-catalog-project">@L["discovery.catalog.targetProjectLabel"]</label>
                     <select id="ds-catalog-project" class="form-select">
                         <option value="">@L["discovery.catalog.newProjectAuto"]</option>
                         @foreach (var p in Model.Projects)
                         {
-                            <option value="@p.Id" selected="@(Model.InitialProjectId == p.Id)">@p.Name</option>
+                            var isSel = Model.InitialProjectId.HasValue ? Model.InitialProjectId == p.Id : p.Id == Model.Projects[0].Id;
+                            <option value="@p.Id" selected="@isSel">@p.Name</option>
                         }
                     </select>
                 </div>
-                <div class="col-4 col-md-1">
-                    <label class="form-label" for="ds-catalog-max">Maks.</label>
+                <div class="col-4 col-md-2">
+                    <label class="form-label" for="ds-catalog-max">Limit</label>
                     <input type="number" id="ds-catalog-max" class="form-control" value="20" min="1" max="50" />
                 </div>
                 <div class="col-12 d-flex justify-content-end">
@@ -168,7 +159,8 @@
                         <option value="">@L["discovery.search.projectContextNone"]</option>
                         @foreach (var p in Model.Projects)
                         {
-                            <option value="@p.Id" selected="@(Model.InitialProjectId == p.Id)">@p.Name</option>
+                            var isSel = Model.InitialProjectId.HasValue ? Model.InitialProjectId == p.Id : p.Id == Model.Projects[0].Id;
+                            <option value="@p.Id" selected="@isSel">@p.Name</option>
                         }
                     </select>
                 </div>
@@ -193,10 +185,8 @@
                               placeholder="@L["discovery.web.urlsPlaceholder"]"></textarea>
                 </div>
                 <div class="col-12 col-md-6">
-                    <label class="form-label" for="ds-web-columns">@L["discovery.catalog.columnsLabel"]</label>
-                    <input type="text" id="ds-web-columns" class="form-control mb-2"
-                           placeholder="@L["discovery.catalog.columnsPlaceholder"]" />
-                    <div class="row g-2 align-items-center">
+                    <input type="hidden" id="ds-web-columns" value="" />
+                    <div class="row g-2 align-items-center pt-md-4">
                         <div class="col-6">
                             <label class="form-label small mb-0" for="ds-web-depth">@L["discovery.web.depthLabel"]</label>
                             <select id="ds-web-depth" class="form-select form-select-sm">
@@ -253,90 +243,6 @@
             </div>
             <div id="ds-discovery-warnings" class="alert alert-warning small d-none mb-3"></div>
             <div id="ds-discovery-results-list"></div>
-        </div>
-    </div>
-
-    <!-- ==================== TAB C: USER FILES ==================== -->
-    <div class="tab-pane fade @(activeTab == "files" ? "show active" : "")" id="pane-files" role="tabpanel">
-        <div class="row justify-content-center">
-            <div class="col-12 col-lg-7">
-                <div class="ds-card">
-                    <div class="d-flex align-items-center gap-2 mb-3">
-                        <span class="ds-kpi-icon ds-kpi-icon-purple" style="width:40px;height:40px;">
-                            <i class="bi bi-cloud-arrow-up"></i>
-                        </span>
-                        <div>
-                            <h5 class="fw-bold mb-0">@L["discovery.upload.title"]</h5>
-                            <div class="small text-muted">@L["discovery.upload.subtitle"]</div>
-                        </div>
-                    </div>
-
-                    <form id="ds-upload-form" method="post" action="/Discovery/Upload" enctype="multipart/form-data">
-                        @Html.AntiForgeryToken()
-
-                        <div class="d-flex gap-3 mb-3">
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="uploadTargetMode" id="uploadModeExisting" value="existing" @(Model.Projects.Count > 0 ? "checked" : "") />
-                                <label class="form-check-label small fw-medium" for="uploadModeExisting">@L["discovery.upload.targetModeExisting"]</label>
-                            </div>
-                            <div class="form-check">
-                                <input class="form-check-input" type="radio" name="uploadTargetMode" id="uploadModeNew" value="new" @(Model.Projects.Count == 0 ? "checked" : "") />
-                                <label class="form-check-label small fw-medium" for="uploadModeNew">@L["discovery.upload.targetModeNew"]</label>
-                            </div>
-                        </div>
-
-                        <div id="ds-upload-existing-wrap" class="mb-3">
-                            <label class="form-label" for="ds-upload-project">@L["discovery.upload.projectLabel"]</label>
-                            <select id="ds-upload-project" class="form-select">
-                                <option value="">@L["discovery.upload.selectProject"]</option>
-                                @foreach (var p in Model.Projects)
-                                {
-                                    <option value="@p.Id" selected="@(Model.InitialProjectId == p.Id)">@p.Name</option>
-                                }
-                            </select>
-                        </div>
-
-                        <div id="ds-upload-new-wrap" class="mb-3 d-none">
-                            <div class="mb-2">
-                                <label class="form-label" for="ds-upload-new-project-name">@L["discovery.upload.newProjectName"] *</label>
-                                <input type="text" id="ds-upload-new-project-name" class="form-control" maxlength="200"
-                                       placeholder="@L["discovery.upload.newProjectNamePlaceholder"]" />
-                            </div>
-                            <div>
-                                <label class="form-label" for="ds-upload-new-project-topic">@L["discovery.upload.newProjectTopic"]</label>
-                                <input type="text" id="ds-upload-new-project-topic" class="form-control" maxlength="500"
-                                       placeholder="@L["discovery.upload.newProjectTopicPlaceholder"]" />
-                            </div>
-                        </div>
-
-                        <div id="ds-upload-dropzone" class="text-center p-4 rounded-4 mb-3"
-                             style="border:2px dashed var(--ds-border-strong);background:var(--ds-surface-subtle);cursor:pointer;transition:all 0.2s;">
-                            <i class="bi bi-cloud-upload fs-1 text-primary d-block mb-2"></i>
-                            <div class="fw-semibold small">@L["discovery.upload.dropTitle"]</div>
-                            <div class="text-muted small mb-2">@L["discovery.upload.dropSubtitle"]</div>
-                            <span class="ds-badge ds-badge-slate">@L["discovery.upload.formatsHint"]</span>
-                            <input type="file" id="ds-upload-input" class="d-none" multiple accept=".csv,.json,.jsonl,.xlsx,.pdf,.parquet,.zip" />
-                        </div>
-
-                        <div id="ds-upload-file-list" class="mb-3"></div>
-
-                        <div id="ds-upload-progress-wrap" class="d-none mb-3">
-                            <div class="d-flex justify-content-between small mb-1">
-                                <span class="fw-semibold">@L["discovery.upload.uploading"]</span>
-                                <span id="ds-upload-progress-label">0%</span>
-                            </div>
-                            <div class="ds-progress">
-                                <div class="ds-progress-bar" id="ds-upload-progress-bar" style="width:0%;"></div>
-                            </div>
-                        </div>
-
-                        <button type="submit" id="ds-upload-submit" class="ds-btn-gradient w-100" disabled>
-                            <i class="bi bi-upload"></i>
-                            <span>@L["discovery.upload.submit"]</span>
-                        </button>
-                    </form>
-                </div>
-            </div>
         </div>
     </div>
 </div>

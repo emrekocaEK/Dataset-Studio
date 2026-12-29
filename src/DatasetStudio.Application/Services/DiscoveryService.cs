@@ -18,7 +18,10 @@ public sealed class DiscoveryService : IDiscoveryService
     private readonly IDatasetCandidateRepository _candidates;
     private readonly IProjectRepository _projects;
     private readonly ISchemaRepository _schemas;
+    private readonly ISourceRepository _sources;
     private readonly IResearchJobRepository _jobs;
+    private readonly SchemaService _schemaService;
+    private readonly IUrlNormalizer _urlNormalizer;
     private readonly ICredentialStore _credentials;
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -32,7 +35,10 @@ public sealed class DiscoveryService : IDiscoveryService
         IDatasetCandidateRepository candidates,
         IProjectRepository projects,
         ISchemaRepository schemas,
+        ISourceRepository sources,
         IResearchJobRepository jobs,
+        SchemaService schemaService,
+        IUrlNormalizer urlNormalizer,
         ICredentialStore credentials,
         IUnitOfWork uow,
         ICurrentUser currentUser,
@@ -45,7 +51,10 @@ public sealed class DiscoveryService : IDiscoveryService
         _candidates = candidates;
         _projects = projects;
         _schemas = schemas;
+        _sources = sources;
         _jobs = jobs;
+        _schemaService = schemaService;
+        _urlNormalizer = urlNormalizer;
         _credentials = credentials;
         _uow = uow;
         _currentUser = currentUser;
@@ -310,99 +319,150 @@ public sealed class DiscoveryService : IDiscoveryService
                 Message: $"Toplam indirme boyutu {totalBytes / 1024.0 / 1024.0:0.0} MB ({chosenFiles.Count} dosya). İndirmeyi onaylıyor musunuz?"));
         }
 
-        // Resolve or create target project
-        Project project;
-        DatasetSchema schema;
-        if (request.CreateNewProject || !request.ProjectId.HasValue || request.ProjectId.Value == Guid.Empty)
+        // Duplicate prevention: if adding to an existing project, check whether this dataset/URL is already added!
+        if (!request.CreateNewProject && request.ProjectId.HasValue && request.ProjectId.Value != Guid.Empty && !request.AllowDuplicate)
         {
-            var now = _clock.UtcNow;
-            var projName = !string.IsNullOrWhiteSpace(request.NewProjectName)
-                ? request.NewProjectName.Trim()
-                : candidate.Title.Length > 180 ? candidate.Title[..180] : candidate.Title;
+            var ownedCheck = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, request.ProjectId.Value, ct);
+            if (ownedCheck.IsFailure)
+                return Result<StartCandidateDownloadResult>.Failure(ownedCheck.ErrorCode!, ownedCheck.ErrorMessage!);
 
-            project = new Project
+            var normalizedUrls = chosenFiles
+                .Select(f => _urlNormalizer.TryNormalize(f.DownloadUrl, out var n, out _) ? n : f.DownloadUrl.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var existing = await _sources.FindExistingInProjectAsync(ownedCheck.Value!.Id, candidate.Id, normalizedUrls, ct);
+            if (existing is not null)
             {
-                Name = projName,
-                Description = $"{candidate.Platform} açık veri seti ({candidate.ExternalId})",
-                Topic = candidate.SearchTopic,
-                OwnerId = userResult.Value,
-                CreatedAt = now,
-                UpdatedAt = now
+                return Result<StartCandidateDownloadResult>.Success(new StartCandidateDownloadResult(
+                    Started: false,
+                    RequiresLargeFileConfirmation: false,
+                    RequiresProviderAuth: false,
+                    MissingProvider: null,
+                    TotalBytes: totalBytes,
+                    FileCount: chosenFiles.Count,
+                    JobId: existing.JobId,
+                    ProjectId: ownedCheck.Value.Id,
+                    RedirectUrl: $"/Datasets/Details/{ownedCheck.Value.Id}?sourceId={existing.Id}",
+                    Message: $"\"{candidate.Title}\" veri seti \"{ownedCheck.Value.Name}\" projesine zaten eklenmiştir.",
+                    AlreadyAdded: true));
+            }
+        }
+
+        // Resolve or create target project + persist DatasetSchema atomically BEFORE creating ResearchJob
+        Project project = null!;
+        DatasetSchema schema = null!;
+        ResearchJob job = null!;
+        Result<StartCandidateDownloadResult>? earlyError = null;
+
+        await _uow.ExecuteInTransactionAsync(async innerCt =>
+        {
+            if (request.CreateNewProject || !request.ProjectId.HasValue || request.ProjectId.Value == Guid.Empty)
+            {
+                var now = _clock.UtcNow;
+                var projName = !string.IsNullOrWhiteSpace(request.NewProjectName)
+                    ? request.NewProjectName.Trim()
+                    : candidate.Title.Length > 180 ? candidate.Title[..180] : candidate.Title;
+
+                project = new Project
+                {
+                    Name = projName,
+                    Description = $"{candidate.Platform} açık veri seti ({candidate.ExternalId})",
+                    Topic = candidate.SearchTopic,
+                    OwnerId = userResult.Value,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                };
+                await _projects.AddAsync(project, innerCt);
+                await _uow.SaveChangesAsync(innerCt);
+
+                schema = new DatasetSchema
+                {
+                    ProjectId = project.Id,
+                    Version = 1,
+                    CreatedAt = now
+                };
+                schema.SetColumns(request.TargetColumns is { Count: > 0 } ? request.TargetColumns : []);
+                await _schemas.AddAsync(schema, innerCt);
+                await _uow.SaveChangesAsync(innerCt);
+
+                project.CurrentSchemaId = schema.Id;
+                _projects.Update(project);
+                await _uow.SaveChangesAsync(innerCt);
+            }
+            else
+            {
+                var owned = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, request.ProjectId.Value, innerCt);
+                if (owned.IsFailure)
+                {
+                    earlyError = Result<StartCandidateDownloadResult>.Failure(owned.ErrorCode!, owned.ErrorMessage!);
+                    return;
+                }
+                project = owned.Value!;
+                schema = await _schemaService.EnsureSchemaExistsAsync(project, innerCt);
+            }
+
+            // Verify SchemaId exists in DatasetSchemas before inserting ResearchJob (prevents FK 23503)
+            Guid? verifiedSchemaId = schema.Id != Guid.Empty && await _schemas.ExistsAsync(schema.Id, project.Id, innerCt)
+                ? schema.Id
+                : null;
+
+            var splitMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var f in chosenFiles)
+            {
+                if (!string.IsNullOrWhiteSpace(f.Split))
+                    splitMap[f.DownloadUrl] = f.Split;
+            }
+
+            var options = new ResearchOptions
+            {
+                Urls = chosenFiles.Select(f => f.DownloadUrl).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                AutoDiscover = false,
+                AutoSchema = schema.GetColumns().Count == 0,
+                TargetDatasetCount = 0,
+                CollectionMode = CollectionMode.ReadyDatasets,
+                DownloadMode = request.DownloadMode,
+                DatasetCandidateId = candidate.Id,
+                SelectedFileUrls = request.DownloadMode == DatasetDownloadMode.SelectedFiles
+                    ? chosenFiles.Select(f => f.DownloadUrl).ToList()
+                    : [],
+                FileSplitMap = splitMap,
+                ConfirmLargeDownload = request.ConfirmLargeDownload,
+                MaxSources = Math.Max(chosenFiles.Count, 10),
+                MaxDepth = 0, // NEVER crawl HTML links for ready dataset downloads!
+                UseAiExtraction = false,
+                RespectRobotsTxt = false,
+                Parallelism = Math.Clamp(chosenFiles.Count, 1, 3),
+                RequestDelayMs = 150
             };
-            schema = new DatasetSchema
+
+            job = new ResearchJob
             {
                 ProjectId = project.Id,
-                Version = 1,
-                CreatedAt = now
+                SchemaId = verifiedSchemaId,
+                Name = request.DownloadMode == DatasetDownloadMode.SelectedFiles
+                    ? $"{candidate.Title} ({chosenFiles.Count} dosya)"
+                    : $"{candidate.Title} (Tam İndirme)",
+                Topic = candidate.SearchTopic,
+                Kind = JobKind.DatasetDownload,
+                Status = ResearchJobStatus.Queued,
+                CreatedById = userResult.Value,
+                CreatedAt = _clock.UtcNow
             };
-            schema.SetColumns(request.TargetColumns is { Count: > 0 } ? request.TargetColumns : []);
-            await _projects.AddAsync(project, ct);
-            await _schemas.AddAsync(schema, ct);
-            project.CurrentSchemaId = schema.Id;
-            await _uow.SaveChangesAsync(ct);
-        }
-        else
-        {
-            var owned = await ServiceHelpers.RequireOwnedProjectAsync(_projects, _currentUser, request.ProjectId.Value, ct);
-            if (owned.IsFailure)
-                return Result<StartCandidateDownloadResult>.Failure(owned.ErrorCode!, owned.ErrorMessage!);
-            project = owned.Value!;
-            schema = (project.CurrentSchemaId.HasValue ? await _schemas.GetByIdAsync(project.CurrentSchemaId.Value, ct) : null)
-                     ?? await _schemas.GetLatestAsync(project.Id, ct)
-                     ?? throw new InvalidOperationException("Project schema missing.");
-        }
+            job.SetOptions(options);
+            await _jobs.AddAsync(job, innerCt);
 
-        var splitMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in chosenFiles)
-        {
-            if (!string.IsNullOrWhiteSpace(f.Split))
-                splitMap[f.DownloadUrl] = f.Split;
-        }
+            candidate.ProjectId = project.Id;
+            candidate.LastJobId = job.Id;
+            candidate.ReviewStatus = CandidateReviewStatus.Downloading;
+            candidate.ProcessingStage = SourceProcessingStage.Discovered;
+            candidate.UpdatedAt = _clock.UtcNow;
+            _candidates.Update(candidate);
+            await _uow.SaveChangesAsync(innerCt);
+        }, ct);
 
-        var options = new ResearchOptions
-        {
-            Urls = chosenFiles.Select(f => f.DownloadUrl).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            AutoDiscover = false,
-            AutoSchema = schema.GetColumns().Count == 0,
-            CollectionMode = CollectionMode.ReadyDatasets,
-            DownloadMode = request.DownloadMode,
-            DatasetCandidateId = candidate.Id,
-            SelectedFileUrls = request.DownloadMode == DatasetDownloadMode.SelectedFiles
-                ? chosenFiles.Select(f => f.DownloadUrl).ToList()
-                : [],
-            FileSplitMap = splitMap,
-            ConfirmLargeDownload = request.ConfirmLargeDownload,
-            MaxSources = Math.Max(chosenFiles.Count, 10),
-            MaxDepth = 0, // NEVER crawl HTML links for ready dataset downloads!
-            UseAiExtraction = false,
-            RespectRobotsTxt = false,
-            Parallelism = Math.Clamp(chosenFiles.Count, 1, 3),
-            RequestDelayMs = 150
-        };
-
-        var job = new ResearchJob
-        {
-            ProjectId = project.Id,
-            SchemaId = schema.Id,
-            Name = request.DownloadMode == DatasetDownloadMode.SelectedFiles
-                ? $"{candidate.Title} ({chosenFiles.Count} dosya)"
-                : $"{candidate.Title} (Tam İndirme)",
-            Topic = candidate.SearchTopic,
-            Kind = JobKind.DatasetDownload,
-            Status = ResearchJobStatus.Queued,
-            CreatedById = userResult.Value,
-            CreatedAt = _clock.UtcNow
-        };
-        job.SetOptions(options);
-        await _jobs.AddAsync(job, ct);
-
-        candidate.ProjectId = project.Id;
-        candidate.LastJobId = job.Id;
-        candidate.ReviewStatus = CandidateReviewStatus.Downloading;
-        candidate.ProcessingStage = SourceProcessingStage.Discovered;
-        candidate.UpdatedAt = _clock.UtcNow;
-        _candidates.Update(candidate);
-        await _uow.SaveChangesAsync(ct);
+        if (earlyError is not null)
+            return earlyError;
 
         await _audit.LogAsync("discovery.dataset_download_started", "ResearchJob", job.Id.ToString(), project.Id,
             new { candidateId = candidate.Id, mode = request.DownloadMode.ToString(), files = chosenFiles.Count, totalBytes }, ct);

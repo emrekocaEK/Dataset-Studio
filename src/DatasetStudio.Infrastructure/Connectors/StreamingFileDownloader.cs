@@ -1,11 +1,15 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DatasetStudio.Application.Abstractions;
+using DatasetStudio.Infrastructure.Research;
 using DatasetStudio.Infrastructure.Search;
+using Microsoft.Extensions.Options;
 
 namespace DatasetStudio.Infrastructure.Connectors;
 
@@ -17,9 +21,13 @@ public sealed record StreamingDownloadRequest(
     long? ExpectedSizeBytes = null,
     string? ExpectedChecksum = null,
     long MaxBytes = 1024L * 1024 * 1024,
-    int TimeoutSeconds = 300,
+    int TimeoutSeconds = 600,
     string? KaggleCredential = null,
-    string UserAgent = "DatasetStudio/1.0");
+    string UserAgent = "DatasetStudio/1.0",
+    Guid? SourceId = null,
+    int ReadIdleTimeoutSeconds = 60,
+    int MaxRetries = 3,
+    int BaseRetryDelayMs = 1000);
 
 public sealed record StreamingDownloadResult(
     bool Success,
@@ -45,14 +53,21 @@ public sealed partial class StreamingFileDownloader
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IAppPaths _paths;
+    private readonly SemaphoreSlim _globalGate;
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _partLocks = new(StringComparer.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"[^a-zA-Z0-9._-]+")]
     private static partial Regex UnsafeFileNameChars();
 
-    public StreamingFileDownloader(IHttpClientFactory httpClientFactory, IAppPaths paths)
+    public StreamingFileDownloader(
+        IHttpClientFactory httpClientFactory,
+        IAppPaths paths,
+        IOptions<ResearchOptionsConfig>? config = null)
     {
         _httpClientFactory = httpClientFactory;
         _paths = paths;
+        var maxConcurrent = Math.Clamp(config?.Value.MaxConcurrentDownloads ?? 3, 1, 16);
+        _globalGate = new SemaphoreSlim(maxConcurrent, maxConcurrent);
     }
 
     public async Task<StreamingDownloadResult> DownloadToStorageAsync(
@@ -66,23 +81,105 @@ public sealed partial class StreamingFileDownloader
             return Fail(request.Uri.ToString(), null, "Yalnızca HTTP ve HTTPS bağlantıları desteklenir.", false, (int)sw.ElapsedMilliseconds);
         }
 
+        // Collision-free per-source (or per-fetch) temporary .part file path so concurrent downloads never touch the same file,
+        // while retries for the SAME SourceId + URL cleanly reuse and resume the SAME .part file!
         var projectDir = Path.Combine(_paths.RawDir, request.ProjectId.ToString("N"));
-        Directory.CreateDirectory(projectDir);
-
-        var urlHash = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(request.Uri.AbsoluteUri)))[..20];
-        var partPath = Path.Combine(projectDir, $"{urlHash}.part");
+        var ownerKey = (request.SourceId.HasValue && request.SourceId.Value != Guid.Empty
+            ? request.SourceId.Value
+            : request.FetchId).ToString("N");
+        var urlHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(request.Uri.AbsoluteUri)))[..16];
+        var partPath = Path.Combine(projectDir, $"{ownerKey}_{urlHash}.part");
         var metaPath = partPath + ".meta.json";
 
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(30, request.TimeoutSeconds)));
+        var partLock = _partLocks.GetOrAdd(partPath, _ => new SemaphoreSlim(1, 1));
+        var maxAttempts = Math.Clamp(request.MaxRetries, 1, 8);
+        var baseDelayMs = Math.Clamp(request.BaseRetryDelayMs, 50, 30_000);
+        var anyResumed = false;
+        StreamingDownloadResult? lastFailure = null;
+
+        await _globalGate.WaitAsync(ct);
+        try
+        {
+            await partLock.WaitAsync(ct);
+            try
+            {
+                for (var attempt = 1; attempt <= maxAttempts; attempt++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Directory.CreateDirectory(projectDir);
+
+                    var attemptResult = await ExecuteSingleAttemptAsync(
+                        request,
+                        projectDir,
+                        partPath,
+                        metaPath,
+                        sw,
+                        onProgress,
+                        ct);
+
+                    if (attemptResult.Resumed)
+                        anyResumed = true;
+
+                    if (attemptResult.Success)
+                    {
+                        return anyResumed && !attemptResult.Resumed
+                            ? attemptResult with { Resumed = true }
+                            : attemptResult;
+                    }
+
+                    lastFailure = attemptResult;
+                    if (!attemptResult.IsTransient || attempt >= maxAttempts)
+                        break;
+
+                    var backoffMs = Math.Min(30_000, baseDelayMs * (int)Math.Pow(2, attempt - 1));
+                    var jitterMs = Random.Shared.Next(50, Math.Max(100, backoffMs / 4));
+                    await Task.Delay(backoffMs + jitterMs, ct);
+                }
+
+                // Clean up zero-byte orphan temp files on terminal failure, preserve meaningful partial files for future resume.
+                if (File.Exists(partPath) && new FileInfo(partPath).Length == 0)
+                {
+                    TryDelete(partPath);
+                    TryDelete(metaPath);
+                }
+
+                return lastFailure ?? Fail(request.Uri.AbsoluteUri, null, "İndirme başarısız.", false, (int)sw.ElapsedMilliseconds);
+            }
+            finally
+            {
+                partLock.Release();
+                if (partLock.CurrentCount == 1)
+                    _partLocks.TryRemove(partPath, out _);
+            }
+        }
+        finally
+        {
+            _globalGate.Release();
+        }
+    }
+
+    private async Task<StreamingDownloadResult> ExecuteSingleAttemptAsync(
+        StreamingDownloadRequest request,
+        string projectDir,
+        string partPath,
+        string metaPath,
+        Stopwatch sw,
+        Func<long, long?, Task>? onProgress,
+        CancellationToken ct)
+    {
+        using var attemptTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        attemptTimeoutCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(10, request.TimeoutSeconds)));
 
         var client = _httpClientFactory.CreateClient(HttpClientName);
 
         try
         {
-            // Load previous partial download metadata for resumable Range requests
+            Directory.CreateDirectory(projectDir);
+
+            // Inspect existing partial download for Range resume
             long existingBytes = 0;
             string? previousETag = null;
+            long? previousTotal = null;
             if (File.Exists(partPath))
             {
                 existingBytes = new FileInfo(partPath).Length;
@@ -90,16 +187,26 @@ public sealed partial class StreamingFileDownloader
                 {
                     try
                     {
-                        var meta = JsonSerializer.Deserialize<PartMeta>(await File.ReadAllTextAsync(metaPath, timeoutCts.Token));
+                        var meta = JsonSerializer.Deserialize<PartMeta>(await File.ReadAllTextAsync(metaPath, attemptTimeoutCts.Token));
                         previousETag = meta?.ETag;
+                        previousTotal = meta?.TotalBytes;
                     }
                     catch { /* ignore corrupt meta */ }
+                }
+
+                if (previousTotal.HasValue && previousTotal.Value > 0 && existingBytes > previousTotal.Value)
+                {
+                    // Corrupt oversized partial file -> restart cleanly
+                    TryDelete(partPath);
+                    TryDelete(metaPath);
+                    existingBytes = 0;
+                    previousETag = null;
                 }
             }
 
             // Follow redirects manually so Authorization headers (e.g. Kaggle) are NEVER leaked cross-origin!
             var (response, finalUrl, authError) = await SendWithSafeRedirectsAsync(
-                client, request.Uri, existingBytes, previousETag, request.KaggleCredential, request.UserAgent, timeoutCts.Token);
+                client, request.Uri, existingBytes, previousETag, request.KaggleCredential, request.UserAgent, attemptTimeoutCts.Token);
 
             if (authError is not null || response is null)
                 return Fail(finalUrl, authError is not null ? 401 : null, authError ?? "Yanıt alınamadı.", false, (int)sw.ElapsedMilliseconds);
@@ -107,47 +214,52 @@ public sealed partial class StreamingFileDownloader
             using (response)
             {
                 var statusCode = (int)response.StatusCode;
-                var contentType = response.Content.Headers.ContentType?.MediaType;
-                var eTag = response.Headers.ETag?.Tag;
 
                 if (statusCode == (int)HttpStatusCode.Unauthorized || statusCode == (int)HttpStatusCode.Forbidden)
                 {
                     return Fail(finalUrl, statusCode, $"Kaynak erişim için kimlik doğrulaması gerektiriyor (HTTP {statusCode}).", false, (int)sw.ElapsedMilliseconds);
                 }
 
-                // 416 Range Not Satisfiable => start fresh
+                // 416 Range Not Satisfiable => start fresh from byte 0
                 if (statusCode == (int)HttpStatusCode.RequestedRangeNotSatisfiable && existingBytes > 0)
                 {
                     TryDelete(partPath);
                     TryDelete(metaPath);
-                    existingBytes = 0;
-                    var retry = await SendWithSafeRedirectsAsync(client, request.Uri, 0, null, request.KaggleCredential, request.UserAgent, timeoutCts.Token);
+                    var retry = await SendWithSafeRedirectsAsync(client, request.Uri, 0, null, request.KaggleCredential, request.UserAgent, attemptTimeoutCts.Token);
                     using var freshResp = retry.Response;
                     if (freshResp is null || !freshResp.IsSuccessStatusCode)
-                        return Fail(retry.FinalUrl, freshResp is null ? null : (int)freshResp.StatusCode, retry.Error ?? "İndirme başarısız.", false, (int)sw.ElapsedMilliseconds);
+                    {
+                        var retryCode = freshResp is null ? (int?)null : (int)freshResp.StatusCode;
+                        var isTransient = retryCode is null or 429 || retryCode >= 500;
+                        return Fail(retry.FinalUrl, retryCode, retry.Error ?? $"HTTP {retryCode} indirme başarısız.", isTransient, (int)sw.ElapsedMilliseconds);
+                    }
 
-                    return await StreamBodyAndVerifyAsync(freshResp, retry.FinalUrl, false, 0, partPath, metaPath, projectDir, request, sw, onProgress, timeoutCts.Token);
+                    return await StreamBodyAndVerifyAsync(freshResp, retry.FinalUrl, false, 0, partPath, metaPath, projectDir, request, sw, onProgress, attemptTimeoutCts.Token);
                 }
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    var isTransient = statusCode == 429 || statusCode >= 500;
+                    var isTransient = statusCode == 429 || statusCode >= 500 || statusCode == 408;
                     return Fail(finalUrl, statusCode, $"HTTP {statusCode} {response.ReasonPhrase}".Trim(), isTransient, (int)sw.ElapsedMilliseconds);
                 }
 
-                var isResumed = statusCode == (int)HttpStatusCode.PartialContent && existingBytes > 0;
+                var rangeFrom = response.Content.Headers.ContentRange?.From;
+                var canResume = statusCode == (int)HttpStatusCode.PartialContent &&
+                                existingBytes > 0 &&
+                                (!rangeFrom.HasValue || rangeFrom.Value == existingBytes);
+
                 return await StreamBodyAndVerifyAsync(
                     response,
                     finalUrl,
-                    isResumed,
-                    isResumed ? existingBytes : 0,
+                    canResume,
+                    canResume ? existingBytes : 0,
                     partPath,
                     metaPath,
                     projectDir,
                     request,
                     sw,
                     onProgress,
-                    timeoutCts.Token);
+                    attemptTimeoutCts.Token);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -179,7 +291,7 @@ public sealed partial class StreamingFileDownloader
         StreamingDownloadRequest request,
         Stopwatch sw,
         Func<long, long?, Task>? onProgress,
-        CancellationToken ct)
+        CancellationToken attemptCt)
     {
         var statusCode = (int)response.StatusCode;
         var contentType = response.Content.Headers.ContentType?.MediaType;
@@ -196,25 +308,37 @@ public sealed partial class StreamingFileDownloader
             return Fail(finalUrl, statusCode, $"Dosya boyutu ({totalBytes.Value:N0} byte) izin verilen maksimum limiti ({request.MaxBytes:N0} byte) aşıyor.", false, (int)sw.ElapsedMilliseconds);
         }
 
-        // Persist metadata for resume in case connection drops midway
-        await File.WriteAllTextAsync(metaPath, JsonSerializer.Serialize(new PartMeta(eTag, totalBytes)), ct);
+        // Guarantee target directory exists immediately before writing .meta / .part
+        Directory.CreateDirectory(projectDir);
+        await File.WriteAllTextAsync(metaPath, JsonSerializer.Serialize(new PartMeta(eTag, totalBytes)), attemptCt);
 
-        await using (var remoteStream = await response.Content.ReadAsStreamAsync(ct))
+        var readIdleTimeout = TimeSpan.FromSeconds(Math.Clamp(request.ReadIdleTimeoutSeconds, 10, 600));
+
+        await using (var remoteStream = await response.Content.ReadAsStreamAsync(attemptCt))
         await using (var fileStream = new FileStream(
             partPath,
-            isResumed ? FileMode.Append : FileMode.Create,
+            isResumed ? FileMode.OpenOrCreate : FileMode.Create,
             FileAccess.Write,
             FileShare.None,
             BufferSize,
             useAsync: true))
         {
+            if (isResumed)
+            {
+                fileStream.Seek(startOffset, SeekOrigin.Begin);
+                fileStream.SetLength(startOffset);
+            }
+
             var buffer = new byte[BufferSize];
             var downloaded = startOffset;
             var lastNotifyTick = Environment.TickCount64;
 
             while (true)
             {
-                var read = await remoteStream.ReadAsync(buffer.AsMemory(0, buffer.Length), ct);
+                using var readCts = CancellationTokenSource.CreateLinkedTokenSource(attemptCt);
+                readCts.CancelAfter(readIdleTimeout);
+
+                var read = await remoteStream.ReadAsync(buffer.AsMemory(0, buffer.Length), readCts.Token);
                 if (read == 0)
                     break;
 
@@ -224,7 +348,7 @@ public sealed partial class StreamingFileDownloader
                     return Fail(finalUrl, statusCode, $"İndirilen veri izin verilen maksimum limiti ({request.MaxBytes:N0} byte) aştı.", false, (int)sw.ElapsedMilliseconds);
                 }
 
-                await fileStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                await fileStream.WriteAsync(buffer.AsMemory(0, read), attemptCt);
 
                 var nowTick = Environment.TickCount64;
                 if (onProgress is not null && nowTick - lastNotifyTick >= 500)
@@ -234,9 +358,14 @@ public sealed partial class StreamingFileDownloader
                 }
             }
 
-            await fileStream.FlushAsync(ct);
+            await fileStream.FlushAsync(attemptCt);
             if (onProgress is not null)
                 await onProgress(downloaded, totalBytes);
+        }
+
+        if (!File.Exists(partPath))
+        {
+            return Fail(finalUrl, statusCode, "Geçici indirme (.part) dosyası doğrulanırken bulunamadı.", true, (int)sw.ElapsedMilliseconds);
         }
 
         var finalInfo = new FileInfo(partPath);
@@ -250,8 +379,12 @@ public sealed partial class StreamingFileDownloader
         {
             return Fail(finalUrl, statusCode, $"Dosya bütünlüğü hatası: beklenen {contentLen:N0} byte, alınan {finalInfo.Length:N0} byte.", true, (int)sw.ElapsedMilliseconds);
         }
+        if (finalInfo.Length == 0)
+        {
+            return Fail(finalUrl, statusCode, "İndirilen dosya boş (0 byte).", false, (int)sw.ElapsedMilliseconds);
+        }
 
-        // Compute SHA-256 (and optional MD5 when Zenodo provides md5:...)
+        // Compute incremental SHA-256 (and optional MD5 when Zenodo provides md5:...) without loading file into RAM
         string sha256Hex;
         string? md5Hex = null;
         var needMd5 = !string.IsNullOrWhiteSpace(request.ExpectedChecksum) &&
@@ -263,7 +396,7 @@ public sealed partial class StreamingFileDownloader
         {
             var buf = new byte[BufferSize];
             int n;
-            while ((n = await verifyStream.ReadAsync(buf.AsMemory(0, buf.Length), ct)) > 0)
+            while ((n = await verifyStream.ReadAsync(buf.AsMemory(0, buf.Length), attemptCt)) > 0)
             {
                 sha.AppendData(buf, 0, n);
                 md5?.AppendData(buf, 0, n);
@@ -283,7 +416,7 @@ public sealed partial class StreamingFileDownloader
                 {
                     TryDelete(partPath);
                     TryDelete(metaPath);
-                    return Fail(finalUrl, statusCode, $"MD5 bütünlük doğrulaması başarısız (beklenen {expectedMd5}, hesaplanan {md5Hex}).", false, (int)sw.ElapsedMilliseconds);
+                    return Fail(finalUrl, statusCode, $"MD5 bütünlük doğrulaması başarısız (beklenen {expectedMd5}, hesaplanan {md5Hex}).", true, (int)sw.ElapsedMilliseconds);
                 }
             }
             else if (chk.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
@@ -293,7 +426,7 @@ public sealed partial class StreamingFileDownloader
                 {
                     TryDelete(partPath);
                     TryDelete(metaPath);
-                    return Fail(finalUrl, statusCode, $"SHA-256 bütünlük doğrulaması başarısız (beklenen {expectedSha}, hesaplanan {sha256Hex}).", false, (int)sw.ElapsedMilliseconds);
+                    return Fail(finalUrl, statusCode, $"SHA-256 bütünlük doğrulaması başarısız (beklenen {expectedSha}, hesaplanan {sha256Hex}).", true, (int)sw.ElapsedMilliseconds);
                 }
             }
         }
@@ -305,10 +438,16 @@ public sealed partial class StreamingFileDownloader
             ?? TryExtractFileName(finalUrl)
             ?? "dataset.bin");
 
+        Directory.CreateDirectory(projectDir);
         var destFileName = $"{request.FetchId:N}_{safeName}";
         var destFullPath = Path.Combine(projectDir, destFileName);
         File.Move(partPath, destFullPath, overwrite: true);
         TryDelete(metaPath);
+
+        if (!File.Exists(destFullPath))
+        {
+            return Fail(finalUrl, statusCode, "Dosya nihai konumuna taşınamadı.", true, (int)sw.ElapsedMilliseconds);
+        }
 
         var relPath = $"{StorageCategories.Raw}/{request.ProjectId:N}/{destFileName}";
         return new StreamingDownloadResult(

@@ -47,7 +47,14 @@ public sealed class QualityController : Controller
 
         model.SelectedProjectId = selected.Id;
         model.SelectedProjectName = selected.Name;
+        model.SelectedProjectTopic = selected.Topic;
         model.RecordCount = selected.RecordCount;
+
+        var suitResult = await _qualityService.GetProjectSuitabilityAsync(selected.Id, forceRecompute: false, ct);
+        if (suitResult.IsSuccess && suitResult.Value is not null)
+        {
+            model.CollectedDatasets = suitResult.Value;
+        }
 
         var reportsResult = await _qualityService.ListReportsAsync(selected.Id, ct);
         if (reportsResult.IsSuccess && reportsResult.Value is not null)
@@ -61,6 +68,22 @@ public sealed class QualityController : Controller
         }
 
         return View(model);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RefreshSuitability(Guid projectId, CancellationToken ct)
+    {
+        if (projectId == Guid.Empty)
+            return RedirectToAction(nameof(Index));
+
+        var result = await _qualityService.GetProjectSuitabilityAsync(projectId, forceRecompute: true, ct);
+        if (result.IsFailure)
+            TempData["Error"] = result.ErrorMessage ?? _localizer["quality.error.generateFailed"].Value;
+        else
+            TempData["Success"] = "Veri seti uygunluk ve ML/DL model analizleri güncellendi.";
+
+        return RedirectToAction(nameof(Index), new { projectId });
     }
 
     [HttpPost]

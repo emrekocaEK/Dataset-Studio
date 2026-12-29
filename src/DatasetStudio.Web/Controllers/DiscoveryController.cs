@@ -24,6 +24,8 @@ public sealed class DiscoveryController : Controller
     private readonly IProjectService _projectService;
     private readonly IResearchJobService _researchJobService;
     private readonly IImportService _importService;
+    private readonly ISourceRepository _sources;
+    private readonly IUrlNormalizer _urlNormalizer;
     private readonly IStringLocalizer<SharedResource> _localizer;
 
     public DiscoveryController(
@@ -31,12 +33,16 @@ public sealed class DiscoveryController : Controller
         IProjectService projectService,
         IResearchJobService researchJobService,
         IImportService importService,
+        ISourceRepository sources,
+        IUrlNormalizer urlNormalizer,
         IStringLocalizer<SharedResource> localizer)
     {
         _discoveryService = discoveryService;
         _projectService = projectService;
         _researchJobService = researchJobService;
         _importService = importService;
+        _sources = sources;
+        _urlNormalizer = urlNormalizer;
         _localizer = localizer;
     }
 
@@ -261,16 +267,41 @@ public sealed class DiscoveryController : Controller
             return BadRequest(new { ok = false, message = _localizer["discovery.addModal.noSelection"].Value });
         }
 
+        // Duplicate prevention: filter out URLs already added to this project
+        var newUrls = new List<string>();
+        var skippedExisting = 0;
+        foreach (var u in validUrls)
+        {
+            var norm = _urlNormalizer.TryNormalize(u, out var n, out _) ? n : u;
+            var existing = await _sources.FindExistingInProjectAsync(request.ProjectId, candidateId: null, [norm], ct);
+            if (existing is not null)
+                skippedExisting++;
+            else
+                newUrls.Add(u);
+        }
+
+        if (newUrls.Count == 0)
+        {
+            return Ok(new
+            {
+                ok = true,
+                alreadyAdded = true,
+                message = "Seçilen veri seti bu projeye zaten eklenmiştir."
+            });
+        }
+
         var jobName = string.IsNullOrWhiteSpace(request.JobName)
-            ? $"Discovery ({validUrls.Count} sources)"
+            ? $"Discovery ({newUrls.Count} sources)"
             : request.JobName.Trim();
 
         var options = new ResearchOptions
         {
-            Urls = validUrls,
+            Urls = newUrls,
             AutoDiscover = false,
+            AutoSchema = true,
+            TargetDatasetCount = 0,
             CollectionMode = CollectionMode.WebCollection,
-            MaxSources = Math.Max(validUrls.Count, 50),
+            MaxSources = Math.Max(newUrls.Count, 50),
             MaxDepth = 0,
             SameDomainOnly = true,
             UseAiExtraction = true
@@ -288,9 +319,12 @@ public sealed class DiscoveryController : Controller
             });
         }
 
-        TempData["Success"] = _localizer["discovery.addModal.success"].Value;
+        var msg = skippedExisting > 0
+            ? $"{newUrls.Count} yeni kaynak projeye eklendi ({skippedExisting} kaynak zaten eklenmişti)."
+            : _localizer["discovery.addModal.success"].Value;
+        TempData["Success"] = msg;
         var redirectUrl = Url.Action("Details", "ResearchJobs", new { id = result.Value.Id }) ?? $"/ResearchJobs/Details/{result.Value.Id}";
-        return Ok(new { ok = true, jobId = result.Value.Id, redirectUrl });
+        return Ok(new { ok = true, alreadyAdded = false, jobId = result.Value.Id, message = msg, redirectUrl });
     }
 
     [HttpPost]

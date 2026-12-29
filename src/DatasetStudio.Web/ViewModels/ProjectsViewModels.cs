@@ -48,6 +48,7 @@ public sealed class EditProjectFormModel
 public sealed class ProjectDetailsViewModel
 {
     public ProjectDetailDto? Project { get; set; }
+    public IReadOnlyList<CollectedDatasetSummaryDto> CollectedDatasets { get; set; } = [];
     public IReadOnlyList<ResearchJobSummaryDto> Jobs { get; set; } = [];
     public IReadOnlyList<VersionDto> Versions { get; set; } = [];
     public IReadOnlyList<ExportDto> Exports { get; set; } = [];

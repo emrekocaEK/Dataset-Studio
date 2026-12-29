@@ -63,6 +63,9 @@ public sealed class SchemaService
         schema.SetColumns(normalizedCols);
 
         await _schemas.AddAsync(schema, ct);
+        // Save the DatasetSchema row FIRST so Project.CurrentSchemaId / ResearchJob.SchemaId never hit FK 23503.
+        await _uow.SaveChangesAsync(ct);
+
         project.CurrentSchemaId = schema.Id;
         project.UpdatedAt = _clock.UtcNow;
         _projects.Update(project);
@@ -80,7 +83,7 @@ public sealed class SchemaService
 
     public async Task<DatasetSchema> EnsureSchemaExistsAsync(Project project, CancellationToken ct = default)
     {
-        if (project.CurrentSchemaId.HasValue)
+        if (project.CurrentSchemaId.HasValue && await _schemas.ExistsAsync(project.CurrentSchemaId.Value, project.Id, ct))
         {
             var existing = await _schemas.GetByIdAsync(project.CurrentSchemaId.Value, ct);
             if (existing is not null)
@@ -105,6 +108,8 @@ public sealed class SchemaService
         schema.SetColumns([]);
 
         await _schemas.AddAsync(schema, ct);
+        await _uow.SaveChangesAsync(ct);
+
         project.CurrentSchemaId = schema.Id;
         project.UpdatedAt = _clock.UtcNow;
         _projects.Update(project);

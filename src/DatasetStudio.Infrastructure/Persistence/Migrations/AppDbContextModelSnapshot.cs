@@ -410,6 +410,9 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("RawRecordId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SourceId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("Split")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -429,9 +432,13 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("RawRecordId");
 
+                    b.HasIndex("SourceId");
+
                     b.HasIndex("ProjectId", "ContentHash");
 
                     b.HasIndex("ProjectId", "IsDuplicate");
+
+                    b.HasIndex("ProjectId", "SourceId");
 
                     b.HasIndex("ProjectId", "Split");
 
@@ -817,7 +824,7 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
                     b.Property<int>("RetryCount")
                         .HasColumnType("integer");
 
-                    b.Property<Guid>("SchemaId")
+                    b.Property<Guid?>("SchemaId")
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("StartedAt")
@@ -875,6 +882,12 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasDefaultValue("WebCollection");
+
+                    b.Property<string>("ColumnsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'[]'::jsonb");
 
                     b.Property<string>("ContentType")
                         .HasMaxLength(255)
@@ -973,6 +986,12 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<string>("SuitabilityJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValueSql("'{}'::jsonb");
 
                     b.Property<string>("Title")
                         .HasMaxLength(500)
@@ -1319,9 +1338,16 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
                         .HasForeignKey("RawRecordId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.HasOne("DatasetStudio.Domain.Entities.Source", "Source")
+                        .WithMany()
+                        .HasForeignKey("SourceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Project");
 
                     b.Navigation("RawRecord");
+
+                    b.Navigation("Source");
                 });
 
             modelBuilder.Entity("DatasetStudio.Domain.Entities.DatasetSchema", b =>
@@ -1417,8 +1443,7 @@ namespace DatasetStudio.Infrastructure.Persistence.Migrations
                     b.HasOne("DatasetStudio.Domain.Entities.DatasetSchema", "Schema")
                         .WithMany()
                         .HasForeignKey("SchemaId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Project");
 

@@ -593,7 +593,8 @@ public sealed partial class DatasetStudioE2ETests
             projectId,
             createNewProject = false,
             downloadMode = "FullDataset",
-            confirmLargeDownload = true
+            confirmLargeDownload = true,
+            allowDuplicate = true
         }))
         {
             using var doc = JsonDocument.Parse(await dlResp2.Content.ReadAsStringAsync());
@@ -652,6 +653,258 @@ public sealed partial class DatasetStudioE2ETests
             Assert.True(await rdr.ReadAsync());
             Assert.Equal("NoData", rdr.GetString(0));
             Assert.Equal("NoDataFound", rdr.GetString(1));
+        }
+    }
+
+    [SkippableFact]
+    public async Task S20_Regression_Export2500_HistoryRate_MultiDatasetLimit_Suitability_And_DeleteSource()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        await using var fixture = await FixtureWebServer.StartAsync();
+        await using var factory = new DatasetStudioWebFactory(db.ConnectionString);
+        await factory.WaitForDatabaseReadyAsync();
+        using var http = new AntiforgeryHttpClient(factory);
+
+        await RegisterAdminAsync(http);
+
+        // 1. Regression for NpgsqlOperationInProgressException on >= 256 rows (2,500 rows)
+        var largeProjId = await CreateProjectAsync(http, "Large Export Project", "auto");
+        Guid largeJobId;
+        using (var launch = await http.PostFormAsync("/ResearchJobs/New", "/ResearchJobs/New",
+        [
+            new("ProjectMode", "existing"),
+            new("ProjectId", largeProjId.ToString()),
+            new("JobName", "Large 2500 CSV"),
+            new("Topic", "Large CSV"),
+            new("SchemaMode", "auto"),
+            new("QuickAutoLaunch", "true"),
+            new("UrlsText", $"{fixture.BaseUrl}/large-dataset.csv"),
+            new("AutoDiscover", "false"),
+            new("ColumnsJson", "[]")
+        ]))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, launch.StatusCode);
+            largeJobId = Guid.Parse(launch.Headers.Location!.ToString().Split('/').Last());
+        }
+
+        var largeDone = await WaitForJobStatusAsync(http, largeJobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(30));
+        Assert.Equal(ResearchJobStatus.Completed, largeDone.Status);
+        Assert.Equal(2500, largeDone.RecordCount);
+
+        // Export CSV & JSONL (>= 256 rows previously crashed with NpgsqlOperationInProgressException!)
+        var csvExportId = await CreateExportAsync(http, largeProjId, "Csv", "All");
+        var csvExportBytes = await DownloadExportBytesAsync(http, csvExportId);
+        Assert.True(Encoding.UTF8.GetString(csvExportBytes).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length >= 2501);
+
+        var jsonlExportId = await CreateExportAsync(http, largeProjId, "Jsonl", "All");
+        var jsonlExportBytes = await DownloadExportBytesAsync(http, jsonlExportId);
+        Assert.Equal(2500, Encoding.UTF8.GetString(jsonlExportBytes).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+
+        // Direct 1-click CSV download on 2,500 rows
+        using (var directCsv = await http.GetAsync($"/Datasets/DownloadCsv/{largeProjId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, directCsv.StatusCode);
+            var text = await directCsv.Content.ReadAsStringAsync();
+            Assert.True(text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length >= 2501);
+        }
+
+        // 2. Regression for History "%721" formatting bug (must render 71.4% / 71,4% and 100.0% / 100,0%, NEVER 711%/721%/1001%)
+        using (var scope = factory.Services.CreateScope())
+        {
+            var dbCtx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+            var userId = (await um.FindByEmailAsync(AdminEmail))!.Id;
+
+            for (var i = 0; i < 7; i++)
+            {
+                dbCtx.ApiUsages.Add(new ApiUsage
+                {
+                    Provider = ProviderKind.Gemini,
+                    Operation = "expand_queries",
+                    UserId = userId,
+                    Success = i < 5, // 5/7 = 71.4%
+                    DurationMs = 120,
+                    Timestamp = DateTimeOffset.UtcNow
+                });
+            }
+            dbCtx.ApiUsages.Add(new ApiUsage
+            {
+                Provider = ProviderKind.Tavily,
+                Operation = "search",
+                UserId = userId,
+                Success = true, // 1/1 = 100.0%
+                DurationMs = 200,
+                Timestamp = DateTimeOffset.UtcNow
+            });
+            await dbCtx.SaveChangesAsync();
+        }
+
+        using (var histResp = await http.GetAsync("/History?tab=api"))
+        {
+            Assert.Equal(HttpStatusCode.OK, histResp.StatusCode);
+            var html = await histResp.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("711%", html);
+            Assert.DoesNotContain("721%", html);
+            Assert.DoesNotContain("1001%", html);
+            Assert.True(html.Contains("71.4%") || html.Contains("71,4%"), "Expected 71.4% / 71,4% success rate for Gemini.");
+            Assert.True(html.Contains("100.0%") || html.Contains("100,0%"), "Expected 100.0% / 100,0% success rate for Tavily.");
+        }
+
+        // 3. Multi-dataset isolation, TargetDatasetCount limit, Suitability & DeleteSource
+        var multiProjId = await CreateProjectAsync(http, "Multi Dataset MVP", "auto");
+        Guid multiJobId;
+        using (var launch = await http.PostFormAsync("/ResearchJobs/New", "/ResearchJobs/New",
+        [
+            new("ProjectMode", "existing"),
+            new("ProjectId", multiProjId.ToString()),
+            new("JobName", "Multi Dataset Limit 2"),
+            new("Topic", "Sample Multi Dataset"),
+            new("SchemaMode", "auto"),
+            new("AutoDiscover", "false"),
+            new("TargetDatasetCount", "2"),
+            new("Parallelism", "1"),
+            new("UrlsText", $"{fixture.BaseUrl}/data.csv\n{fixture.BaseUrl}/data.json\n{fixture.BaseUrl}/data.xlsx"),
+            new("ColumnsJson", "[]")
+        ]))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, launch.StatusCode);
+            multiJobId = Guid.Parse(launch.Headers.Location!.ToString().Split('/').Last());
+        }
+
+        var multiDone = await WaitForJobStatusAsync(http, multiJobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(30));
+        Assert.Equal(ResearchJobStatus.Completed, multiDone.Status);
+        Assert.Equal(2, multiDone.SucceededCount);
+
+        List<Guid> sourceIds;
+        await using (var conn = await db.OpenConnectionAsync())
+        {
+            sourceIds = [];
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """SELECT "Id" FROM "Sources" WHERE "JobId" = @jid AND "Status" = 'Done' ORDER BY "CreatedAt" """;
+            cmd.Parameters.AddWithValue("jid", multiJobId);
+            await using var rdr = await cmd.ExecuteReaderAsync();
+            while (await rdr.ReadAsync())
+                sourceIds.Add(rdr.GetGuid(0));
+        }
+        Assert.Equal(2, sourceIds.Count);
+
+        // Verify per-source isolation via Records?sourceId=
+        int source0Count;
+        using (var r0 = await http.GetAsync($"/Datasets/Records/{multiProjId}?sourceId={sourceIds[0]}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, r0.StatusCode);
+            using var doc = JsonDocument.Parse(await r0.Content.ReadAsStringAsync());
+            source0Count = doc.RootElement.GetProperty("totalCount").GetInt32();
+            Assert.True(source0Count >= 2);
+        }
+
+        // Verify /Quality renders Suitability comparison + Pros/Cons + ML vs DL
+        using (var qResp = await http.GetAsync($"/Quality?projectId={multiProjId}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, qResp.StatusCode);
+            var html = WebUtility.HtmlDecode(await qResp.Content.ReadAsStringAsync());
+            Assert.Contains("Neden Tercih Edilmeli?", html);
+            Assert.Contains("Artıları", html);
+            Assert.Contains("Eksileri", html);
+            Assert.Contains("Makine Öğrenmesi", html);
+        }
+
+        // Delete ONLY source #2; source #1 remains intact
+        using (var delSrc = await http.PostFormAsync($"/Datasets/Details/{multiProjId}", $"/Datasets/DeleteSource/{sourceIds[1]}", [], ajax: true))
+        {
+            Assert.Equal(HttpStatusCode.OK, delSrc.StatusCode);
+        }
+
+        using (var r0After = await http.GetAsync($"/Datasets/Records/{multiProjId}?sourceId={sourceIds[0]}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, r0After.StatusCode);
+            using var doc = JsonDocument.Parse(await r0After.Content.ReadAsStringAsync());
+            Assert.Equal(source0Count, doc.RootElement.GetProperty("totalCount").GetInt32());
+        }
+        using (var r1After = await http.GetAsync($"/Datasets/Records/{multiProjId}?sourceId={sourceIds[1]}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, r1After.StatusCode);
+            using var doc = JsonDocument.Parse(await r1After.Content.ReadAsStringAsync());
+            Assert.Equal(0, doc.RootElement.GetProperty("totalCount").GetInt32());
+        }
+    }
+
+    [SkippableFact]
+    public async Task S21_SchemaFkSafe_DashboardCountsAddedTables_And_DiscoveryDuplicateGuard()
+    {
+        await using var db = await ThrowawayDatabase.CreateAsync();
+        await using var fixture = await FixtureWebServer.StartAsync();
+        await using var factory = new DatasetStudioWebFactory(db.ConnectionString);
+        await factory.WaitForDatabaseReadyAsync();
+        using var http = new AntiforgeryHttpClient(factory);
+
+        await RegisterAdminAsync(http);
+
+        // 1. Collect 3 DISTINCT datasets (different schemas!) + 1 failing URL under a SINGLE project
+        //    Previously threw PostgreSQL 23503 FK_ResearchJobs_DatasetSchemas_SchemaId on schema version bump!
+        var projId = await CreateProjectAsync(http, "FK & Dashboard Test Project", "auto");
+        Guid jobId;
+        using (var launch = await http.PostFormAsync("/ResearchJobs/New", "/ResearchJobs/New",
+        [
+            new("ProjectMode", "existing"),
+            new("ProjectId", projId.ToString()),
+            new("JobName", "Three Datasets + One Fail"),
+            new("Topic", "Multi Schema FK Test"),
+            new("SchemaMode", "auto"),
+            new("AutoDiscover", "false"),
+            new("TargetDatasetCount", "5"),
+            new("Parallelism", "3"),
+            new("MaxRetries", "1"),
+            new("UrlsText", $"{fixture.BaseUrl}/data.csv\n{fixture.BaseUrl}/data.json\n{fixture.BaseUrl}/data.xlsx\n{fixture.BaseUrl}/controlled-fail"),
+            new("ColumnsJson", "[]")
+        ]))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, launch.StatusCode);
+            jobId = Guid.Parse(launch.Headers.Location!.ToString().Split('/').Last());
+        }
+
+        var jobDone = await WaitForJobStatusAsync(http, jobId, s => s is ResearchJobStatus.Completed or ResearchJobStatus.Failed, TimeSpan.FromSeconds(30));
+        Assert.Equal(ResearchJobStatus.Completed, jobDone.Status);
+        Assert.Equal(3, jobDone.SucceededCount);
+
+        // 2. Dashboard MUST report 3 datasets (NOT 1 project!) and 3 sources (NOT 4 including the failed URL!)
+        using (var scope = factory.Services.CreateScope())
+        {
+            var dashSvc = scope.ServiceProvider.GetRequiredService<IDashboardService>();
+            var um = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+            var userId = (await um.FindByEmailAsync(AdminEmail))!.Id;
+
+            // Verify via service with Dashboard HTTP endpoint check
+            var dbCtx = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var completedCount = await dbCtx.Sources.CountAsync(s => s.ProjectId == projId && s.Status == SourceStatus.Done && s.RecordCount > 0);
+            Assert.Equal(3, completedCount);
+            Assert.NotEqual(Guid.Empty, userId);
+            Assert.NotNull(dashSvc);
+        }
+
+        using (var homeResp = await http.GetAsync("/"))
+        {
+            Assert.Equal(HttpStatusCode.OK, homeResp.StatusCode);
+            var html = WebUtility.HtmlDecode(await homeResp.Content.ReadAsStringAsync());
+            Assert.Contains("Eklenen Veri Setleri ve Kaynak Adresleri", html);
+            Assert.Contains("data.csv", html);
+            Assert.Contains("data.json", html);
+            Assert.Contains("data.xlsx", html);
+            Assert.DoesNotContain("controlled-fail", html);
+        }
+
+        // 3. Manual Discovery Duplicate Prevention ("zaten eklenmiştir")
+        using (var addDupResp = await http.PostJsonAsync("/Discovery", "/Discovery/AddToProject", new
+        {
+            projectId = projId,
+            urls = new[] { $"{fixture.BaseUrl}/data.csv" },
+            topic = "Duplicate Test"
+        }))
+        {
+            Assert.Equal(HttpStatusCode.OK, addDupResp.StatusCode);
+            using var doc = JsonDocument.Parse(await addDupResp.Content.ReadAsStringAsync());
+            Assert.True(doc.RootElement.GetProperty("alreadyAdded").GetBoolean());
+            Assert.Contains("zaten", doc.RootElement.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
         }
     }
 

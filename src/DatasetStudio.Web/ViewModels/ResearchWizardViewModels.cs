@@ -29,15 +29,20 @@ public sealed class ResearchWizardViewModel
     public string ColumnsJson { get; set; } = "[]";
     public bool SaveSchemaChanges { get; set; } = true;
 
-    // Sources
+    // Sources & MVP Limits
     public string? UrlsText { get; set; }
     public bool AutoDiscover { get; set; } = true;
+    public bool IncludeDatasetPlatforms { get; set; } = true;
+    public bool IncludeWebSearch { get; set; } = true;
+
+    [Range(0, 100)]
+    public int TargetDatasetCount { get; set; } = 5;
 
     [Range(1, 5000)]
     public int MaxSources { get; set; } = 200;
 
     [Range(0, 5)]
-    public int MaxDepth { get; set; } = 1;
+    public int MaxDepth { get; set; } = 0;
 
     [Range(1, 1000)]
     public int MaxPagesPerDomain { get; set; } = 50;
@@ -45,7 +50,7 @@ public sealed class ResearchWizardViewModel
     public bool SameDomainOnly { get; set; } = true;
 
     // Preferences
-    public string DurationPreset { get; set; } = "60"; // "15"|"30"|"60"|"180"|"custom"|"unlimited"
+    public string DurationPreset { get; set; } = "15"; // "5"|"15"|"30"|"60"|"180"|"custom"|"unlimited"
 
     [Range(1, 1440)]
     public int? CustomDurationMinutes { get; set; } = 60;
